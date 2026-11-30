@@ -25,7 +25,7 @@
 ' place. While shown, GET /channels every 30 s updates the flags in place
 ' (watchableTimer) so channels come back when a tuner frees up.
 ' Request errors are plain words (bowtie.client.viewerMessage).
-' Focus: [Recordings | Settings] <-> continueList <-> recentList <->
+' Focus: [Guide | Recordings | Settings] <-> continueList <-> recentList <->
 ' filterList <-> rail | Show all (hidden rows are skipped). Row placement:
 ' bowtie.continueWatching.homeLayout.
 
@@ -47,6 +47,7 @@ sub init()
     m.userLabel = m.top.findNode("userLabel")
     m.settingsButton = m.top.findNode("settingsButton")
     m.recordingsButton = m.top.findNode("recordingsButton")
+    m.guideButton = m.top.findNode("guideButton")
     m.loadingGroup = m.top.findNode("loadingGroup")
     m.loadingSpinner = m.top.findNode("loadingSpinner")
     m.emptyLabel = m.top.findNode("emptyLabel")
@@ -127,6 +128,7 @@ sub init()
 
     m.settingsButton.observeField("buttonSelected", "onSettingsButton")
     m.recordingsButton.observeField("buttonSelected", "onRecordingsButton")
+    m.guideButton.observeField("buttonSelected", "onGuideButton")
     m.retryButton.observeField("buttonSelected", "onRetryButton")
     m.channelList.observeField("itemSelected", "onItemSelected")
     m.recentList.observeField("itemSelected", "onRecentSelected")
@@ -167,6 +169,7 @@ sub onVisible()
     if m.top.visible = true
         m.top.openSettings = false
         m.top.openRecordings = false
+        m.top.openGuide = false
         m.top.selectedChannel = invalid
         m.top.resumeRecording = invalid
         updateUserLabel()
@@ -252,6 +255,10 @@ end sub
 
 sub onSettingsButton()
     m.top.openSettings = true
+end sub
+
+sub onGuideButton()
+    m.top.openGuide = true
 end sub
 
 sub onRecordingsButton()
@@ -357,7 +364,7 @@ sub selectChannelAt(idx as dynamic)
     }
 end sub
 
-' Focus chain [Recordings | Settings] <-> continueList <-> recentList <->
+' Focus chain [Guide | Recordings | Settings] <-> continueList <-> recentList <->
 ' filterList <-> rail | Show all (hidden rows skipped), and * for the focused
 ' rail item's or Continue item's dialog. PlayerScene is a sibling, so its
 ' keys (where * belongs to the system menu) never reach here.
@@ -461,8 +468,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return false
     end if
 
-    ' Header row: Recordings and Settings side by side.
-    if m.recordingsButton.hasFocus() or m.settingsButton.hasFocus()
+    ' Header row: Guide, Recordings and Settings side by side.
+    if m.guideButton.hasFocus() or m.recordingsButton.hasFocus() or m.settingsButton.hasFocus()
+        if key = "right" and m.guideButton.hasFocus()
+            m.recordingsButton.setFocus(true)
+            return true
+        end if
         if key = "right" and m.recordingsButton.hasFocus()
             m.settingsButton.setFocus(true)
             return true
@@ -471,8 +482,13 @@ function onKeyEvent(key as string, press as boolean) as boolean
             m.recordingsButton.setFocus(true)
             return true
         end if
+        if key = "left" and m.recordingsButton.hasFocus()
+            m.guideButton.setFocus(true)
+            return true
+        end if
         if key = "down"
             m.headerButton = m.recordingsButton
+            if m.guideButton.hasFocus() then m.headerButton = m.guideButton
             if m.settingsButton.hasFocus() then m.headerButton = m.settingsButton
             if m.continueList.visible = true
                 m.continueList.setFocus(true)

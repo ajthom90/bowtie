@@ -156,14 +156,23 @@ class BowtieClient(
         clearSessionKeepServer()
     }
 
+    /**
+     * Change the signed-in user's password. The server ends every session of
+     * the account and returns a fresh token pair for this device, which is
+     * applied so this device stays signed in. (Older servers reply 204 and
+     * keep existing sessions; nothing to apply then.)
+     */
     suspend fun changePassword(current: String, new: String): Unit = withContext(Dispatchers.IO) {
-        authed(
+        val body = authed(
             method = "POST",
             path = "/api/v1/me/password",
             bodyJson = BowtieJson.encodeToString(
                 ChangePasswordRequest(currentPassword = current, newPassword = new),
             ),
         )
+        if (body.isNotBlank()) {
+            applyTokens(BowtieJson.decodeFromString<TokenPair>(body))
+        }
     }
 
     suspend fun channels(): List<Channel> = withContext(Dispatchers.IO) {
@@ -366,6 +375,17 @@ class BowtieClient(
     /** Server-relative, token-signed VOD playlist plus the caller's resume position. */
     suspend fun playRecording(id: Long): RecordingPlayback = withContext(Dispatchers.IO) {
         BowtieJson.decodeFromString(authed("POST", "/api/v1/recordings/$id/play"))
+    }
+
+    /** Prepare (or report on) a ready recording's MP4 for offline viewing; call again until ready. */
+    suspend fun prepareRecordingDownload(id: Long): RecordingDownload = withContext(Dispatchers.IO) {
+        BowtieJson.decodeFromString(
+            authed(
+                method = "POST",
+                path = "/api/v1/recordings/$id/download",
+                bodyJson = BowtieJson.encodeToString(DownloadRequest()),
+            ),
+        )
     }
 
     suspend fun saveRecordingPosition(id: Long, positionSec: Int): Unit = withContext(Dispatchers.IO) {

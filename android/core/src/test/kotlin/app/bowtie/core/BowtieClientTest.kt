@@ -144,6 +144,23 @@ class BowtieClientTest {
     }
 
     @Test
+    fun passwordChange_appliesFreshTokenPair() = runBlocking {
+        server.enqueue(MockResponse().setBody(tokenPairJson()))
+        server.enqueue(MockResponse().setBody(tokenPairJson(access = "access-2", refresh = "refresh-2")))
+        server.enqueue(MockResponse().setBody(userJson))
+
+        val c = client()
+        c.login("alice", "secret")
+        c.changePassword("secret", "newer")
+        assertEquals("refresh-2", store.loadRefreshToken())
+        c.me()
+
+        take("/api/v1/auth/login")
+        take("/api/v1/me/password")
+        assertEquals("Bearer access-2", take("/api/v1/me").getHeader("Authorization"))
+    }
+
+    @Test
     fun sessionCreateRequestBody_shape() = runBlocking {
         server.enqueue(MockResponse().setBody(tokenPairJson()))
         server.enqueue(

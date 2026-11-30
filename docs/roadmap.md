@@ -50,8 +50,9 @@ requests that come up most in their forums and subreddits.
 - **Newer FFmpeg in the Docker image** (after 0.24.1): move the image from
   Debian 12 (FFmpeg 5.1) to Debian 13 (FFmpeg 7.1, newer Intel drivers),
   then check Quick Sync on a real Intel server before release.
-- **Live captions back**, run in their own FFmpeg process so a caption gap
-  can't hold up the video.
+- **Live captions with Quick Sync and VideoToolbox.** Captions now ride in
+  the video, but FFmpeg's QSV decoder drops them and VideoToolbox
+  writes caption data AVPlayer rejects.
 - **Free a tuner sooner when changing channels**, so flipping quickly
   doesn't hit "All tuners are in use".
 - **Roku rewind, fast-forward and back to live.**
@@ -61,10 +62,8 @@ requests that come up most in their forums and subreddits.
 
 ## Known rough edges
 
-- **Live captions are off** (0.24.0). FFmpeg stopped reading the video
-  while it waited for the next caption, which froze the picture during ads
-  and made some starts slow. They come back once they run in their own
-  FFmpeg process.
+- **Live captions need a software, NVENC or VAAPI encoder** (VAAPI with
+  FFmpeg 6 or newer). Servers on Quick Sync or VideoToolbox have none yet.
 - **Record by time** is on the web only (0.19.0); the TV and mobile apps
   still need guide data to record.
 - **Recording list/details** can't tell "commercial detection hasn't run"

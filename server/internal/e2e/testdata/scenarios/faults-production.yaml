@@ -10,8 +10,6 @@ timeline:
   - {at: 40s, fault: timestamp-jump, by: -2s}
   - {at: 55s, fault: pts-jump, by: 9s}
 expect:
-  xfail: "single bad PTS and splices inflate the timeline (fixed in Task 6)"
-  xfailOn: "timeline excess"
   sessionSurvives: true
   sequenceMonotonic: true
   maxFfmpegRestarts: 0

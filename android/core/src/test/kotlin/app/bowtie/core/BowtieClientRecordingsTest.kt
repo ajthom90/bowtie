@@ -171,6 +171,29 @@ class BowtieClientRecordingsTest {
     }
 
     @Test
+    fun prepareDownload_postsAndDecodesEachState() = runBlocking {
+        val c = loggedIn()
+        server.enqueue(MockResponse().setBody("""{"state":"preparing","quality":"original","progress":0.25}"""))
+        server.enqueue(
+            MockResponse().setBody(
+                """{"state":"ready","quality":"original","url":"/api/v1/recordings/7/download/original.mp4?token=t",
+                   "sizeBytes":1834221568,"fileName":"Jeopardy! (2026-11-28).mp4","durationSec":1800,"positionSec":312}""",
+            ),
+        )
+        val p = c.prepareRecordingDownload(7)
+        val req = take("/api/v1/recordings/7/download")
+        assertEquals("POST", req.method)
+        assertEquals(RecordingDownload.PREPARING, p.state)
+        assertEquals(0.25, p.progress, 0.0001)
+        val r = c.prepareRecordingDownload(7)
+        take("/api/v1/recordings/7/download")
+        assertEquals(RecordingDownload.READY, r.state)
+        assertEquals("/api/v1/recordings/7/download/original.mp4?token=t", r.url)
+        assertEquals(1834221568L, r.sizeBytes)
+        assertEquals(312, r.positionSec)
+    }
+
+    @Test
     fun delete_and_stop() = runBlocking {
         val c = loggedIn()
         server.enqueue(MockResponse().setResponseCode(204))

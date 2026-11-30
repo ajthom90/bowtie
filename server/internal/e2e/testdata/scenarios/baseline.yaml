@@ -14,3 +14,6 @@ expect:
   discontinuitiesAligned: true
   pdtMonotonic: true
   pdtAligned: true
+  maxTimelineExcessSeconds: 2
+  minTimelineExcessSeconds: -2
+  maxAVStartSkewMs: 100

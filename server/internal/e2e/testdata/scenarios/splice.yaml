@@ -7,8 +7,6 @@ timeline:
   - {at: 30s, fault: timestamp-jump, by: -2s}
   - {at: 38s, fault: timestamp-jump, by: 2s}
 expect:
-  xfail: "steps under FFmpeg's 10 s threshold are filled with duplicates (fixed in Task 6)"
-  xfailOn: "timeline excess"
   minSegmentsAfterFault: 3
   maxTailGapSeconds: 12
   noFetchErrors: true
@@ -17,7 +15,6 @@ expect:
   maxFfmpegRestarts: 0
   maxTimelineExcessSeconds: 1.5
   minTimelineExcessSeconds: -1.5
-  # maxAudioHoleMs: 50 returns in Task 6: before the fix the audio has a
-  # hole as long as the timestamp step (part of the known gap).
+  maxAudioHoleMs: 50
   maxAVStartSkewMs: 100
   pairedAfterEachFault: true

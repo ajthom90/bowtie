@@ -85,6 +85,27 @@ final class BowtieClientTests: XCTestCase {
         XCTAssertEqual(Set(body.keys), Set(["refreshToken"]))
     }
 
+    func testChangePasswordAppliesFreshTokenPair() async throws {
+        let client = BowtieClient(server: TestFixtures.baseURL, store: store, urlSession: makeSession())
+        await client.setAccessTokenForTesting("access-1")
+
+        StubURLProtocol.handler = { _ in
+            (200, TestFixtures.tokenPairJSON(access: "access-2", refresh: "refresh-2"), [:])
+        }
+
+        try await client.changePassword(current: "old-pw", new: "new-pw")
+
+        XCTAssertEqual(store.loadRefreshToken(), "refresh-2")
+        let user = await client.currentUser
+        XCTAssertEqual(user?.username, "alice")
+
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access-2")
+            return (200, Data("[]".utf8), [:])
+        }
+        _ = try await client.channels()
+    }
+
     func testChangePasswordRequestBodyFieldNames() async throws {
         let client = BowtieClient(server: TestFixtures.baseURL, store: store, urlSession: makeSession())
         await client.setAccessTokenForTesting("access-1")

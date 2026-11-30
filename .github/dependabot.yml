@@ -1,0 +1,27 @@
+# Weekly dependency updates. Minor and patch bumps are grouped into one PR per
+# ecosystem; major versions arrive as their own PRs. Security updates are
+# opened as soon as an advisory lands, independent of this schedule (enable
+# "Dependabot security updates" in the repository's Code security settings).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /server
+    schedule:
+      interval: weekly
+    groups:
+      go-minor:
+        update-types: [minor, patch]
+
+  # golang:/debian: base images in the server Dockerfile.
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor:
+        update-types: [minor, patch]

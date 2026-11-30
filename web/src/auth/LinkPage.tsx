@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ApiError } from '../api/client'
+import { ApiError, type DeviceLookup } from '../api/client'
 import { BowtieMark } from '../BowtieMark'
 import { useAuth } from './AuthContext'
 import { linkErrorText as errorText } from './authErrors'
 import {
+  APPROVE_WARNING,
   codeFromSearch,
+  differentNetworkWarning,
+  requestFacts,
   deviceLabel,
   formatCodeInput,
   isCompleteCode,
@@ -32,6 +35,7 @@ export function LinkPage({ onDone }: Props) {
   const [input, setInput] = useState(() => formatCodeInput(code))
   const [step, setStep] = useState<Step>(() => (isCompleteCode(code) ? { kind: 'checking' } : { kind: 'enter' }))
   const [error, setError] = useState<string | null>(null)
+  const [asked, setAsked] = useState<DeviceLookup | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   const lookup = useCallback(
@@ -40,6 +44,7 @@ export function LinkPage({ onDone }: Props) {
       setStep({ kind: 'checking' })
       try {
         const d = await client.lookupDevice(c)
+        setAsked(d)
         setStep({ kind: 'confirm', deviceName: d.deviceName })
       } catch (err) {
         setError(errorText(err, 'Could not check that code. Try again.'))
@@ -152,7 +157,12 @@ export function LinkPage({ onDone }: Props) {
             </h1>
             <p className={styles.lead}>
               The TV will be signed in to your account and can watch what you can.
+              {asked && requestFacts(asked) ? ` ${requestFacts(asked)}` : null}
             </p>
+            <p className={styles.warning}>{APPROVE_WARNING}</p>
+            {asked && differentNetworkWarning(asked) ? (
+              <p className={styles.warning}>{differentNetworkWarning(asked)}</p>
+            ) : null}
             {error ? (
               <p className={styles.error} role="alert">
                 {error}

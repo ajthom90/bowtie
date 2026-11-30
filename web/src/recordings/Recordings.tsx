@@ -25,6 +25,7 @@ import { ruleSummary, stopShowConfirmText } from './seriesModel'
 import { ContinueWatching } from './ContinueWatching'
 import { ManualRecordDialog } from './ManualRecordDialog'
 import { selectContinueWatching, withPositionReset } from './continueModel'
+import { prepareDownload, preparingLabel, saveFile } from './downloadModel'
 import styles from './Recordings.module.css'
 
 /** Refresh while open so states (recording → converting → ready) move on their own. */
@@ -490,6 +491,7 @@ function RecordingRow({
             Play
           </button>
         ) : null}
+        {actions.play && !actions.playLocked ? <DownloadButton rec={rec} /> : null}
         {actions.stop ? (
           <button type="button" className={styles.btn} disabled={busy} onClick={onStop}>
             Stop
@@ -519,5 +521,54 @@ function RecordingRow({
         ) : null}
       </div>
     </li>
+  )
+}
+
+/**
+ * Saves a ready recording as an MP4: the server prepares the file (a minute
+ * at most for long recordings), then the browser downloads it.
+ */
+function DownloadButton({ rec }: { rec: Recording }) {
+  const { client } = useAuth()
+  const [progress, setProgress] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const abort = useRef<AbortController | null>(null)
+
+  useEffect(() => () => abort.current?.abort(), [])
+
+  const start = async () => {
+    abort.current?.abort()
+    const ctl = new AbortController()
+    abort.current = ctl
+    setError(null)
+    setProgress(0)
+    try {
+      const ready = await prepareDownload(() => client.prepareRecordingDownload(rec.id), setProgress, ctl.signal)
+      saveFile(ready.url, ready.fileName)
+    } catch (err) {
+      if (ctl.signal.aborted) return
+      setError(viewerErrorText(err, "Couldn't prepare the download. Try again."))
+    } finally {
+      if (!ctl.signal.aborted) setProgress(null)
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.btn}
+        disabled={progress !== null}
+        onClick={() => void start()}
+        title="Save this recording as an MP4 to watch without a connection"
+      >
+        {progress !== null ? preparingLabel(progress) : 'Download'}
+      </button>
+      {error ? (
+        <span className={styles.failure} role="alert">
+          {error}
+        </span>
+      ) : null}
+    </>
   )
 }

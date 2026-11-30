@@ -17,8 +17,8 @@ for iPhone/iPad, Apple TV, Mac, Android, Android TV/Fire TV and Roku. It:
 
 - Finds your HDHomeRun tuners and streams over-the-air channels to every
   screen as HLS, with hardware transcoding (Quick Sync, NVENC, VAAPI,
-  VideoToolbox) when available, every broadcast audio track and 5.1
-  (live captions are temporarily off)
+  VideoToolbox) when available, every broadcast audio track, 5.1 and the
+  broadcast's closed captions
 - Shows a TV guide — free from your HDHomeRun, or XMLTV / Schedules Direct —
   with search, favorites, recents and **All · Sports · Movies · News · Kids ·
   New** filters
@@ -52,7 +52,7 @@ and [docs/roadmap.md](docs/roadmap.md) for what's next.
 | Automatic quality as the connection changes | ✅ | Admin setting, off by default; hardware encoders only |
 | HEVC for devices that can play it | ✅ | Admin setting, off by default; not with automatic quality yet |
 | Every broadcast audio track, 5.1 sound | ✅ | |
-| Live captions | 🚧 | Off since 0.24.0: they held up the video during caption gaps. Coming back in their own process |
+| Live captions | ✅ | The broadcast's CC1 captions stay in the video; software, NVENC and VAAPI (FFmpeg 6 or newer). Not yet with Quick Sync or VideoToolbox |
 | Pause and rewind live TV | ✅ | 15 minutes by default; the admin can raise it to 60 |
 | Multiview (up to 4 channels at once) | ✅ | Web app |
 | Sleep timer | ✅ | Every TV and mobile app |
@@ -158,9 +158,7 @@ Each GitHub Release attaches pre-built `bowtie` binaries (web UI embedded, `CGO_
 | `bowtie-<version>.apk`, `bowtie-android.apk` | Android phone/tablet APK ([install guide](docs/install/android.md)) |
 | `bowtie-tv-<version>.apk`, `bowtie-tv.apk` | Fire TV / Android TV APK |
 | `bowtie-roku-<version>.zip` | Roku channel sideload zip |
-| `bowtie-windows-<version>.msixbundle`, `bowtie-windows.msixbundle` | Windows 10/11 app, x64 + ARM64 ([install guide](windows/README.md#install)) |
-| `bowtie-windows-<version>.cer`, `bowtie-windows.cer` | Certificate the Windows bundle is signed with (trust it once per release before installing) |
-| `bowtie-windows-<version>-x64.zip`, `-arm64.zip` | Windows app without installing (unzip and run `Bowtie.exe`) |
+| `bowtie-windows-<version>-x64.zip`, `-arm64.zip` | Windows app without installing (unzip and run `Bowtie.exe`); the installed app comes from the Microsoft Store ([install guide](windows/README.md#install)) |
 
 ```bash
 # Example: latest Linux amd64
@@ -173,7 +171,7 @@ Or download from the [Releases](https://github.com/ajthom90/bowtie/releases) pag
 
 ### From source
 
-Requirements: Go 1.22+, Node 22+, FFmpeg on `PATH`.
+Requirements: Go 1.27+, Node 22+, FFmpeg on `PATH`.
 
 ```bash
 make build          # builds web UI into the embed path, then the Go binary
@@ -424,7 +422,7 @@ cd windows && dotnet test Bowtie.Core.Tests   # Windows app's client + view mode
 - **macOS** — native Mac app (macOS 14+) built from the same Xcode project (`BowtieMac` scheme): a sidebar of channels (Recent, Favorites) and recordings, an `AVPlayerView` player with picture in picture and full screen, and keyboard shortcuts (Space, L for live, ⌘↑/⌘↓, ⌘F). Not yet published to the Mac App Store or notarized; see [`ios/README.md`](ios/README.md#macos-app).
 - **Android** — native Kotlin/Compose viewer: see [`android/README.md`](android/README.md) (build). To install, open `https://<your-server>/android` (phone) or `/tv` (Fire TV, via the Downloader app) — see [docs/install/android.md](docs/install/android.md).
 - **Roku** — BrighterScript SceneGraph channel: see [`roku/README.md`](roku/README.md) (`make roku-package` → sideloadable zip). On-device gate: [`docs/deploy/roku-testing.md`](docs/deploy/roku-testing.md).
-- **Windows** — native WinUI 3 app for Windows 10 (1809+) and 11 on x64 and ARM64: see [`windows/README.md`](windows/README.md) (install the `.msixbundle` from a release, or unzip and run; build with Visual Studio 2022).
+- **Windows** — native WinUI 3 app for Windows 10 (1809+) and 11 on x64 and ARM64: see [`windows/README.md`](windows/README.md) (install from the Microsoft Store, or unzip a release zip and run; build with Visual Studio 2022).
 - **Xbox** — no native app; install Kodi from the Microsoft Store and add your M3U/XMLTV feed (web app → Account → “Use Bowtie in other apps”).
 - **PlayStation** — no way to install third-party apps; not supported.
 - **Any other device** — the web app works in any modern browser, including smart-TV browsers. On a phone, tablet or computer you can install it (**Add to Home Screen** / **Install app**) to get its own icon and window; browsers offer that over HTTPS (see [Remote access](#remote-access)) or on `localhost`.

@@ -7,6 +7,10 @@ import {
   isCompleteCode,
   isLinkPath,
   normalizeCode,
+  APPROVE_WARNING,
+  differentNetworkWarning,
+  requestAgeText,
+  requestFacts,
 } from './linkModel'
 
 describe('normalizeCode', () => {
@@ -63,5 +67,35 @@ describe('deviceLabel', () => {
   it('uses the device name or a fallback', () => {
     expect(deviceLabel('Living room Apple TV')).toBe('Living room Apple TV')
     expect(deviceLabel('  ')).toBe('a TV')
+  })
+})
+
+describe('requestAgeText', () => {
+  it('reads like speech', () => {
+    expect(requestAgeText(undefined)).toBe('')
+    expect(requestAgeText(3)).toBe('just now')
+    expect(requestAgeText(40)).toBe('40 seconds ago')
+    expect(requestAgeText(61)).toBe('1 minute ago')
+    expect(requestAgeText(185)).toBe('3 minutes ago')
+  })
+})
+
+describe('requestFacts', () => {
+  it('names the address and age when known', () => {
+    expect(requestFacts({ requestIp: '203.0.113.9', ageSeconds: 130 })).toBe('Asked from 203.0.113.9, 2 minutes ago.')
+    expect(requestFacts({ requestIp: '203.0.113.9' })).toBe('Asked from 203.0.113.9.')
+    expect(requestFacts({ ageSeconds: 5 })).toBe('Asked just now.')
+    expect(requestFacts({})).toBe('')
+  })
+})
+
+describe('approval warnings', () => {
+  it('always warns against codes from someone else', () => {
+    expect(APPROVE_WARNING).toMatch(/Never approve a code someone sent you/)
+  })
+  it('adds a network warning only when the addresses differ', () => {
+    expect(differentNetworkWarning({ sameIp: false })).toMatch(/different network/)
+    expect(differentNetworkWarning({ sameIp: true })).toBeNull()
+    expect(differentNetworkWarning({})).toBeNull()
   })
 })
