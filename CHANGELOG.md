@@ -7,6 +7,18 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Live captions are back.** The broadcast's closed captions (CC1) now stay
+  in the video and every player shows them from there: the CC button on the
+  web, the subtitles menu on iPhone, iPad, Apple TV and Mac, the captions
+  button on Android and Windows, and the Roku's own caption setting. There's
+  no separate caption stream any more, so a gap between captions can't hold
+  up the picture, the problem that turned them off in 0.24.0. They need a
+  software, NVENC or VAAPI (FFmpeg 6 or newer) encoder; Quick Sync and
+  VideoToolbox servers don't show captions yet. `BOWTIE_MULTITRACK=off`
+  still turns them off.
+
 ## [0.26.1] — 2026-10-14
 
 ### Added
