@@ -17,6 +17,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   apps will use the same `POST /api/v1/recordings/{id}/download` endpoint.
   Prepared copies are deleted after 3 days unused, and first when disk is
   low. Design: `docs/superpowers/specs/2026-11-30-offline-downloads-design.md`.
+- **Android phones and tablets: download recordings and watch them
+  offline.** Recorded recordings have a **Download** button; the download
+  runs in the background with a notification (Wi-Fi only unless you turn on
+  **Download over mobile data** in Settings) and resumes after a dropped
+  connection. **Downloads** in Recordings lists them with progress; they play
+  from the file with skip-ad markers, and your position is sent to the server
+  when it's reachable again. Downloads also open from the Connect and Sign in
+  screens and from "Can't reach your server", so they play away from home. Signing out or
+  changing server removes them.
 
 ### Security
 

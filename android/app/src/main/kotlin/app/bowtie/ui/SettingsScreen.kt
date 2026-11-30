@@ -39,7 +39,9 @@ import app.bowtie.BowtieDimens
 import app.bowtie.BowtieType
 import app.bowtie.core.User
 import app.bowtie.core.ViewerErrors
+import app.bowtie.core.offline.DownloadLogic
 import app.bowtie.core.player.AutoSkipAdsStore
+import app.bowtie.offline.DownloadPrefs
 import kotlinx.coroutines.launch
 
 private const val PASSWORD_CHANGED = "Password changed."
@@ -50,6 +52,8 @@ fun SettingsScreen(
     user: User,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Before signing out or changing server: removes this device's downloads. */
+    onLeaveAccount: suspend () -> Unit = {},
 ) {
     val client = appViewModel.client
     val serverAddress = client?.server?.toString()?.trimEnd('/') ?: "—"
@@ -64,6 +68,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val autoSkipStore = remember { AutoSkipAdsStore(context) }
     var autoSkipAds by remember { mutableStateOf(autoSkipStore.enabled) }
+    val downloadPrefs = remember { DownloadPrefs(context) }
+    var allowMobileData by remember { mutableStateOf(downloadPrefs.allowMobileData) }
 
     Column(
         modifier = modifier
@@ -96,7 +102,12 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(12.dp))
         OutlinedButton(
-            onClick = { appViewModel.changeServer() },
+            onClick = {
+                scope.launch {
+                    onLeaveAccount()
+                    appViewModel.changeServer()
+                }
+            },
             shape = RoundedCornerShape(BowtieDimens.cornerRadius),
         ) {
             Text("Change server", color = BowtieColors.text)
@@ -132,6 +143,44 @@ fun SettingsScreen(
                 onCheckedChange = {
                     autoSkipAds = it
                     autoSkipStore.enabled = it
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = BowtieColors.bg,
+                    checkedTrackColor = BowtieColors.amber,
+                ),
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+        HorizontalDivider(color = BowtieColors.line)
+        Spacer(Modifier.height(24.dp))
+
+        // ── Downloads (this device) ─────────────────────────────────────────
+        Text(
+            text = "Downloads",
+            style = BowtieType.label,
+            color = BowtieColors.dim,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Download over mobile data",
+                    style = BowtieType.body,
+                    color = BowtieColors.text,
+                )
+                Text(
+                    text = "Off: recordings download on Wi-Fi only. ${DownloadLogic.SIGN_OUT_NOTE}",
+                    style = BowtieType.label,
+                    color = BowtieColors.dim,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = allowMobileData,
+                onCheckedChange = {
+                    allowMobileData = it
+                    downloadPrefs.allowMobileData = it
                 },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = BowtieColors.bg,
@@ -267,7 +316,10 @@ fun SettingsScreen(
 
         Button(
             onClick = {
-                scope.launch { appViewModel.signOut() }
+                scope.launch {
+                    onLeaveAccount()
+                    appViewModel.signOut()
+                }
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),

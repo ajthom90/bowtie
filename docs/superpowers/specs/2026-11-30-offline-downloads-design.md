@@ -1,6 +1,6 @@
 # Offline downloads of recordings: design
 
-Date: 2026-11-30. Status: phase 1 in progress.
+Date: 2026-11-30. Status: phase 1 shipped (#89); phase 2 (Android) in progress.
 
 ## Goal
 
