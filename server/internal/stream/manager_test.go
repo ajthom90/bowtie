@@ -1982,7 +1982,7 @@ func TestSessionTimelineGatesRestartedRuns(t *testing.T) {
 	}
 	g.restartTo(3)
 	raw = g.write(top, 1.4, 5.4, 1.4, 1.4, 5.4)
-	g.write("aac0", 1.4, 5.4, 1.42)
+	g.write("aac0", 1.4, 5.4, 1.42, 5.42)
 	tl.Observe()
 	out, ok := m.RetimePlaylist(h.ViewerID, top, raw)
 	s := string(out)
@@ -1996,6 +1996,7 @@ func TestSessionTimelineGatesRestartedRuns(t *testing.T) {
 	}
 	// The segment after the last explicit Observe is published by Run.
 	raw = g.write(top, 1.4, 5.4, 1.4, 1.4, 5.4, 9.4)
+	g.write("aac0", 1.4, 5.4, 1.42, 5.42, 9.42)
 	published := false
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

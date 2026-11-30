@@ -189,22 +189,29 @@ func TestTimelinePTSHoleNeedsNoAnchor(t *testing.T) {
 
 // Audio (4.032 s) and video (4.004 s) are cut at different points: each
 // chains on its own segments (no overlap), and the same PTS gets the same
-// wall-clock time in both. An audio segment waits until video covers its
-// whole span, so the tenth audio segment needs an eleventh video one.
+// wall-clock time in both. Each rendition waits for the other to reach its
+// segment's end, to within timelineSiblingSlack: the tenth audio segment
+// ends 280 ms after the tenth video one and is served with it, and the
+// eleventh video segment waits for the eleventh audio one.
 func TestTimelineUnequalDurationsNeverOverlap(t *testing.T) {
 	dir := t.TempDir()
 	tl, logs, _ := newTestTimeline(dir, "v480", "aac0")
 	writeRun(t, dir, "v480", 0, chain(0, 4.004, 10, 1.4)...)
 	ra := writeRun(t, dir, "aac0", 0, chain(0, 4.032, 10, 1.4)...)
 	tl.Observe()
-	if _, _, as := served(t, tl, "aac0", ra); len(as) != 9 {
-		t.Fatalf("served %d audio segments, want 9 (the tenth ends after the video)", len(as))
+	if _, _, as := served(t, tl, "aac0", ra); len(as) != 10 {
+		t.Fatalf("served %d audio segments, want 10 (the tenth ends within the slack of the video)", len(as))
 	}
 	rv := writeRun(t, dir, "v480", 0, chain(0, 4.004, 11, 1.4)...)
 	tl.Observe()
+	if _, _, vs := served(t, tl, "v480", rv); len(vs) != 10 {
+		t.Fatalf("served %d video segments, want 10 (audio hasn't reached the eleventh's end)", len(vs))
+	}
+	ra = writeRun(t, dir, "aac0", 0, chain(0, 4.032, 11, 1.4)...)
+	tl.Observe()
 	_, _, vs := served(t, tl, "v480", rv)
 	_, _, as := served(t, tl, "aac0", ra)
-	if len(vs) != 11 || len(as) != 10 || len(*logs) != 0 {
+	if len(vs) != 11 || len(as) != 11 || len(*logs) != 0 {
 		t.Fatalf("served %d video, %d audio; logs %v", len(vs), len(as), *logs)
 	}
 	for i := 1; i < 10; i++ {
@@ -306,11 +313,13 @@ func TestTimelinePartialRunIsNeverServed(t *testing.T) {
 	// Run 2: audio's first segment ends 20 ms after video's, so video's
 	// second segment is what lets the run open.
 	rv := writeRun(t, dir, "v480", 0, catSegs(chain(0, 4, 3, 1.4), []seg{{4, 64, 1.4}, {4, 68, 5.4}})...)
-	ra := writeRun(t, dir, "aac0", 0, catSegs(chain(0, 4, 4, 1.4), []seg{{4, 40, 1.4}, {4, 64, 1.42}})...)
+	// Audio's second segment lets video's second publish, and is served
+	// with it (it ends 20 ms later, within the slack).
+	ra := writeRun(t, dir, "aac0", 0, catSegs(chain(0, 4, 4, 1.4), []seg{{4, 40, 1.4}, {4, 64, 1.42}, {4, 68, 5.42}})...)
 	tl.Observe()
 	mv, dv, vs := served(t, tl, "v480", rv)
 	ma, da, as := served(t, tl, "aac0", ra)
-	if len(vs) != 5 || len(as) != 4 || as[3].uri != "aac0_00005.ts" {
+	if len(vs) != 5 || len(as) != 5 || as[3].uri != "aac0_00005.ts" {
 		t.Fatalf("video %+v\naudio %+v", vs, as)
 	}
 	if !vs[3].disc || !as[3].disc || mv != 0 || ma != 0 || dv != 0 || da != 0 {
@@ -636,11 +645,11 @@ func TestTimelineGateWaitsForAPublishableSegmentInEveryRendition(t *testing.T) {
 	}
 	restarted(tl) // the crash: run 1 is discarded
 	rv = writeRun(t, dir, "v480", 0, catSegs(base, []seg{{4, 30, 1.4}, {4, 60, 1.4}, {4, 64, 5.4}, {4, 68, 9.4}})...)
-	ra := writeRun(t, dir, "aac0", 0, catSegs(base, []seg{{4, 38, 9.4}, {4, 60, 1.42}, {4, 64, 5.42}})...)
+	ra := writeRun(t, dir, "aac0", 0, catSegs(base, []seg{{4, 38, 9.4}, {4, 60, 1.42}, {4, 64, 5.42}, {4, 68, 9.42}})...)
 	tl.Observe()
 	_, dv, vs := served(t, tl, "v480", rv)
 	_, da, as := served(t, tl, "aac0", ra)
-	if len(vs) != 6 || len(as) != 5 || !vs[3].disc || !as[3].disc || vs[3].uri != "v480_00004.ts" || as[3].uri != "aac0_00004.ts" {
+	if len(vs) != 6 || len(as) != 6 || !vs[3].disc || !as[3].disc || vs[3].uri != "v480_00004.ts" || as[3].uri != "aac0_00004.ts" {
 		t.Fatalf("run 2:\nvideo %+v\naudio %+v", vs, as)
 	}
 	for i := 3; i < 5; i++ {
@@ -1061,15 +1070,16 @@ func TestTimelineNearAlignedCutsShareTheGapShift(t *testing.T) {
 // the kept history.
 func TestTimelineAnchorCapNeverStampsFromIncompleteHistory(t *testing.T) {
 	dir := t.TempDir()
-	tl, logs, _ := newTestTimeline(dir, "v480", "aac0")
+	tl, logs, clock := newTestTimeline(dir, "v480", "aac0")
 	g := newGrower(t, dir)
 	g.add("v480", seg{4, 4, 1.4})
 	g.add("aac0", seg{4, 4, 1.4})
 	tl.Observe()
 	end, pts := 4.0, 1.4
-	for i := 0; i < timelineMaxAnchors+3; i++ { // a 3 s closed gap before every segment
+	for i := 0; i < timelineMaxAnchors+4; i++ { // a 3 s closed gap before every segment
 		end, pts = end+7, pts+4
 		g.add("v480", seg{4, end, pts})
+		*clock = clock.Add(timelineRefHold) // video stops waiting for the lagging audio
 		tl.Observe()
 	}
 	if !strings.Contains(strings.Join(*logs, "\n"), "stopping the run") {
@@ -1137,14 +1147,14 @@ func TestTimelineTrimCarriesFirstToTheSurvivor(t *testing.T) {
 	}
 	// Window advances to 4: seq 2 and 3 drop. Seq 2 carried first; seq 3 did not.
 	rv := writeRun(t, dir, "v480", 4, seg{4, 32, 9.4}, seg{4, 36, 13.4})
-	ra := writeRun(t, dir, "aac0", 2, seg{4, 40, 9.4})
+	ra := writeRun(t, dir, "aac0", 2, seg{4, 40, 9.4}, seg{4, 44, 13.4})
 	tl.Observe()
 	if tl.cur.state != runOpen {
 		t.Fatalf("run stayed held after the window slide; blocking %v", tl.blockingLocked(tl.cur))
 	}
 	_, _, vs := served(t, tl, "v480", rv)
 	_, _, as := served(t, tl, "aac0", ra)
-	if len(vs) != 2 || len(as) != 1 || !vs[0].disc || !as[0].disc {
+	if len(vs) != 2 || len(as) != 2 || !vs[0].disc || !as[0].disc {
 		t.Fatalf("video %+v\naudio %+v", vs, as)
 	}
 	if !near(vs[0].pdt, as[0].pdt) || !near(vs[1].pdt, sec(32)) {
@@ -1171,7 +1181,7 @@ func TestTimelineTrimKeepsFirstForTheNextArrival(t *testing.T) {
 	}
 	tl.Observe() // both pending segments slide out; the queue is empty
 
-	ra := writeRun(t, dir, "aac0", 6, seg{4, 50, 1.4})
+	ra := writeRun(t, dir, "aac0", 6, seg{4, 50, 1.4}, seg{4, 54, 5.4})
 	rv := writeRun(t, dir, "v480", 2, chain(40, 4, 2, 1.4)...)
 	tl.Observe()
 	if tl.cur.state != runOpen {
@@ -1179,7 +1189,7 @@ func TestTimelineTrimKeepsFirstForTheNextArrival(t *testing.T) {
 	}
 	_, _, as := served(t, tl, "aac0", ra)
 	_, _, vs := served(t, tl, "v480", rv)
-	if len(as) != 1 || !as[0].disc || len(vs) != 2 || !vs[0].disc || !near(as[0].pdt, vs[0].pdt) {
+	if len(as) != 2 || !as[0].disc || len(vs) != 2 || !vs[0].disc || !near(as[0].pdt, vs[0].pdt) {
 		t.Fatalf("video %+v\naudio %+v", vs, as)
 	}
 }
@@ -1247,7 +1257,7 @@ func TestTimelineCaptionSkipsSurviveALaggingPlaylist(t *testing.T) {
 	restarted(tl)
 
 	rv := writeRun(t, dir, "v720", 3, seg{4, 40, 1.4}, seg{4, 44, 5.4})
-	writeRun(t, dir, "aac0", 2, seg{4, 40, 1.42})
+	writeRun(t, dir, "aac0", 2, seg{4, 40, 1.42}, seg{4, 44, 5.42})
 	tl.Observe()
 	_, _, vs := served(t, tl, "v720", rv)
 	if len(vs) != 2 || !vs[0].disc {
@@ -1368,4 +1378,58 @@ func restarted(tl *Timeline) int {
 	stalls := tl.MarkRestart()
 	tl.ProcessStarted()
 	return stalls
+}
+
+// FFmpeg dies after writing a video segment but before the audio one for
+// the same moment. The video segment waits for audio, so the restart drops
+// it instead of serving video the audio never reaches; the next run opens
+// right after the last segment both renditions have.
+func TestTimelineReferenceWaitsForItsSiblingsAcrossACrash(t *testing.T) {
+	dir := t.TempDir()
+	tl, _, _ := newTestTimeline(dir, "v480", "aac0")
+	writeRun(t, dir, "v480", 0, chain(0, 4.004, 2, 1.4)...)
+	writeRun(t, dir, "aac0", 0, chain(0, 4.032, 2, 1.4)...)
+	tl.Observe()
+	rv := writeRun(t, dir, "v480", 0, chain(0, 4.004, 3, 1.4)...) // the crash: no third audio segment
+	tl.Observe()
+	if _, _, vs := served(t, tl, "v480", rv); len(vs) != 2 {
+		t.Fatalf("served %d video segments before audio reached the third, want 2", len(vs))
+	}
+	restarted(tl)
+	rv = writeRun(t, dir, "v480", 0, catSegs(chain(0, 4.004, 3, 1.4), []seg{{4, 30, 1.4}, {4, 34, 5.4}})...)
+	ra := writeRun(t, dir, "aac0", 0, catSegs(chain(0, 4.032, 2, 1.4), []seg{{4, 30, 1.4}, {4, 34, 5.4}})...)
+	tl.Observe()
+	_, dv, vs := served(t, tl, "v480", rv)
+	_, da, as := served(t, tl, "aac0", ra)
+	if len(vs) != 4 || len(as) != 4 || vs[2].uri != "v480_00003.ts" || !vs[2].disc || !as[2].disc {
+		t.Fatalf("video %+v\naudio %+v", vs, as)
+	}
+	if dnum(dv, vs, 2) != 1 || dnum(da, as, 2) != 1 || !near(vs[2].pdt, as[2].pdt) {
+		t.Fatalf("run 1 starts at %v (video, disc %d) and %v (audio, disc %d)", vs[2].pdt, dnum(dv, vs, 2), as[2].pdt, dnum(da, as, 2))
+	}
+}
+
+// A sibling that stops (audio lost from the broadcast) holds the reference
+// back for timelineRefHold only; then video is served on its own again.
+func TestTimelineReferenceHoldIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	tl, _, clock := newTestTimeline(dir, "v480", "aac0")
+	writeRun(t, dir, "v480", 0, chain(0, 4, 2, 1.4)...)
+	writeRun(t, dir, "aac0", 0, chain(0, 4, 2, 1.4)...)
+	tl.Observe()
+	rv := writeRun(t, dir, "v480", 0, chain(0, 4, 4, 1.4)...)
+	tl.Observe()
+	if _, _, vs := served(t, tl, "v480", rv); len(vs) != 2 {
+		t.Fatalf("served %d video segments while audio is behind, want 2", len(vs))
+	}
+	*clock = clock.Add(timelineRefHold - time.Millisecond)
+	tl.Observe()
+	if _, _, vs := served(t, tl, "v480", rv); len(vs) != 2 {
+		t.Fatalf("served %d video segments before the hold ran out, want 2", len(vs))
+	}
+	*clock = clock.Add(time.Millisecond)
+	tl.Observe()
+	if _, _, vs := served(t, tl, "v480", rv); len(vs) != 4 {
+		t.Fatalf("served %d video segments after the hold ran out, want 4", len(vs))
+	}
 }
