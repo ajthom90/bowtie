@@ -7,7 +7,25 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Signed-in devices in the web app.** Account now lists every phone,
+  computer and TV signed in to your account (name, browser or app, address,
+  last activity), with Sign out for each, "Sign out other devices" and
+  "Sign out everywhere". A device you sign out loses access at once, not
+  after 15 minutes. New API: `GET /api/v1/me/sessions`,
+  `DELETE /api/v1/me/sessions/{id}`, `POST /api/v1/me/sessions/sign-out-others`;
+  login accepts an optional `deviceName`.
+- **Change password in the web app** (Account → Change password), with an
+  8-character minimum and a confirmation field. This browser stays signed in.
+
 ### Security
+
+- **Safer TV quick sign-in approval.** The approve screen now shows the
+  address the TV asked from and how long ago, warns never to approve a code
+  someone sent you, and warns again when the TV is on a different network
+  than the approving browser. An approved TV appears in the device list
+  under its own name, so a wrongly approved one can be signed out.
 
 - **Changing a password signs out the account's other devices.** Changing
   your own password, or an admin resetting it, now ends every session of

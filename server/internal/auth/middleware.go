@@ -24,7 +24,8 @@ func ClaimsFrom(ctx context.Context) (Claims, bool) {
 // The token is checked against the user's current row: a deleted user, or a
 // token issued before the user's sessions were revoked (password or role
 // change), is rejected. Username and Role in the injected Claims come from
-// the database, not the token, so a demotion takes effect at once.
+// the database, not the token, so a demotion takes effect at once. A token
+// tied to a session (sid) also stops once that session is signed out.
 func RequireUser(a *Auth) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,6 +51,18 @@ func RequireUser(a *Auth) func(http.Handler) http.Handler {
 			if u.TokenVersion != claims.TokenVersion {
 				writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
+			}
+			if claims.SessionID != "" {
+				// The device was signed out from its user's device list.
+				live, err := a.Store.SessionExists(u.ID, claims.SessionID)
+				if err != nil {
+					writeJSONError(w, http.StatusInternalServerError, "session lookup failed")
+					return
+				}
+				if !live {
+					writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
+					return
+				}
 			}
 			claims.Username, claims.Role = u.Username, u.Role
 			ctx := context.WithValue(r.Context(), claimsContextKey{}, claims)

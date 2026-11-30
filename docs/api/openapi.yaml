@@ -227,10 +227,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [deviceName]
+                required: [deviceName, requestIp, requestedAt, ageSeconds, sameIp]
                 properties:
                   deviceName:
                     type: string
+                    description: The name the device gave itself (not verified).
+                  requestIp:
+                    type: string
+                    description: Address the sign-in was started from.
+                  requestedAt:
+                    type: string
+                    format: date-time
+                  ageSeconds:
+                    type: integer
+                    description: Seconds since the device started the sign-in.
+                  sameIp:
+                    type: boolean
+                    description: >-
+                      Whether the device asked from the same address as the
+                      caller (behind a reverse proxy this is usually true).
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -293,6 +308,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/sessions:
+    get:
+      summary: List the current user's signed-in devices
+      description: >-
+        One entry per signed-in device (refresh-token session), most recently
+        active first. Expired sessions are left out.
+      operationId: listMySessions
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Signed-in devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeviceSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/me/sessions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Sign out one of the current user's devices
+      description: >-
+        Deletes the session's refresh token; access tokens issued to it stop
+        working at once. Signing out the caller's own session is allowed.
+      operationId: deleteMySession
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Signed out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/me/sessions/sign-out-others:
+    post:
+      summary: Sign out every other device
+      description: >-
+        Ends every session of the account except the caller's. All access
+        tokens stop working, including the caller's, so the response carries
+        a new access token. The caller keeps its refresh token, unless its
+        session could not be identified (an access token from before sessions
+        were tracked): then it was ended too and refreshToken is a new one.
+      operationId: signOutOtherSessions
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Other devices signed out
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken, user]
+                properties:
+                  accessToken:
+                    type: string
+                  refreshToken:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/me/favorites/{channelId}:
     parameters:
       - name: channelId
@@ -2260,6 +2349,34 @@ components:
           enum: [streams, tuners]
         limit:
           type: integer
+    DeviceSession:
+      type: object
+      required: [id, name, client, ip, signedInAt, lastActiveAt, current]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: >-
+            The device's own name (quick sign-in or login deviceName), else a
+            summary of its User-Agent such as "Chrome on Mac"; may be empty.
+        client:
+          type: string
+          description: Summary of the User-Agent, such as "Chrome on Mac"; may be empty.
+        ip:
+          type: string
+          description: Address of the last sign-in or refresh.
+        signedInAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastActiveAt:
+          type: string
+          format: date-time
+          nullable: true
+        current:
+          type: boolean
+          description: Whether this is the device making the request.
     LoginRequest:
       type: object
       required: [username, password]
@@ -2269,6 +2386,12 @@ components:
         password:
           type: string
           format: password
+        deviceName:
+          type: string
+          maxLength: 60
+          description: >-
+            Optional name for this device in the user's list of signed-in
+            devices. By default the device is named after its User-Agent.
     RefreshRequest:
       type: object
       required: [refreshToken]

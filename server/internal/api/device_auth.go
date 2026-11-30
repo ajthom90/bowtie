@@ -29,7 +29,9 @@ type pendingDevice struct {
 	userCode   string // 8 chars, no dash
 	deviceName string
 	expires    time.Time
-	userID     int64 // set when approved
+	started    time.Time
+	ip         string // address that started the sign-in
+	userID     int64  // set when approved
 }
 
 type deviceAuths struct {
@@ -144,11 +146,11 @@ func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 			code = c
 		}
 	}
-	name := strings.TrimSpace(req.DeviceName)
-	if len(name) > 60 {
-		name = name[:60]
+	name := cleanDeviceName(req.DeviceName)
+	d.byDevice[deviceCode] = &pendingDevice{
+		userCode: code, deviceName: name, expires: now.Add(deviceAuthTTL),
+		started: now, ip: clientIP(r),
 	}
-	d.byDevice[deviceCode] = &pendingDevice{userCode: code, deviceName: name, expires: now.Add(deviceAuthTTL)}
 	d.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deviceCode": deviceCode,
@@ -161,23 +163,37 @@ func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDeviceLookup serves GET /api/v1/auth/device/{userCode} (signed in):
-// what is asking to sign in, so the approver can confirm.
+// what is asking to sign in, so the approver can confirm. The name is the
+// device's own claim; the address it asked from and how long ago are facts,
+// shown so a code sent by someone else stands out.
 func (s *Server) handleDeviceLookup(w http.ResponseWriter, r *http.Request) {
 	code := normalizeUserCode(r.PathValue("userCode"))
+	now := time.Now()
 	d := s.devices
 	d.mu.Lock()
-	d.pruneLocked(time.Now())
+	d.pruneLocked(now)
 	_, p := d.byUserCodeLocked(code)
-	var name string
+	var name, ip string
+	var started time.Time
 	if p != nil {
-		name = p.deviceName
+		name, ip, started = p.deviceName, p.ip, p.started
 	}
 	d.mu.Unlock()
 	if p == nil {
 		writeError(w, http.StatusNotFound, "that code has expired or doesn't exist")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"deviceName": name})
+	age := int(now.Sub(started) / time.Second)
+	if age < 0 {
+		age = 0
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deviceName":  name,
+		"requestIp":   ip,
+		"requestedAt": started.UTC().Format(time.RFC3339),
+		"ageSeconds":  age,
+		"sameIp":      ip == clientIP(r),
+	})
 }
 
 // handleDeviceApprove serves POST /api/v1/auth/device/approve (signed in):
@@ -224,8 +240,9 @@ func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 	p, ok := d.byDevice[req.DeviceCode]
 	approved := ok && p.userID != 0
 	var userID int64
+	var name string
 	if approved {
-		userID = p.userID
+		userID, name = p.userID, p.deviceName
 		delete(d.byDevice, req.DeviceCode) // one use
 	}
 	d.mu.Unlock()
@@ -240,7 +257,7 @@ func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusGone, map[string]string{"error": "expired_token"})
 			return
 		}
-		s.issueTokens(w, u, now.UTC())
+		s.issueTokens(w, u, deviceInfo(r, name), now.UTC())
 	}
 }
 

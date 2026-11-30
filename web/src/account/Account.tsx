@@ -3,6 +3,8 @@ import { type FeedResponse } from '../api/client'
 import { viewerErrorText } from '../api/errorText'
 import { useAuth } from '../auth/AuthContext'
 import { BowtieMark } from '../BowtieMark'
+import { ChangePassword } from './ChangePassword'
+import { Devices } from './Devices'
 import { FEED_APPS, FEED_COPY, feedButtons } from './feedModel'
 import styles from './Account.module.css'
 
@@ -15,13 +17,15 @@ type Props = {
   onLink: () => void
 }
 
-/** The signed-in user's page: TV sign-in and links for other apps. */
+/** The signed-in user's page: TV sign-in, devices, password and links for other apps. */
 export function Account({ onGuide, onRecordings, onMultiview, onAdmin, onLink }: Props) {
   const { client, user, logout } = useAuth()
   const [feed, setFeed] = useState<FeedResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  // Bumped after a password change so the device list reloads.
+  const [devicesKey, setDevicesKey] = useState(0)
 
   const buttons = feedButtons(feed !== null)
 
@@ -112,6 +116,10 @@ export function Account({ onGuide, onRecordings, onMultiview, onAdmin, onLink }:
               </button>
             </div>
           </section>
+
+          <Devices key={devicesKey} />
+
+          <ChangePassword onChanged={() => setDevicesKey((k) => k + 1)} />
 
           <section className={styles.section} aria-labelledby="account-feed">
             <h2 id="account-feed" className={styles.sectionTitle}>
