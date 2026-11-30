@@ -107,7 +107,7 @@ jobs:
           $sig = Get-AuthenticodeSignature $bundle.FullName
           Write-Host "Signature: $($sig.Status) $($sig.StatusMessage)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bowtie-xbox
           path: windows/out-xbox/dist/
@@ -153,7 +153,7 @@ jobs:
 
       - name: Upload Store package
         if: ${{ hashFiles('windows/out-xbox/store/*upload') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bowtie-xbox-store
           path: windows/out-xbox/store/

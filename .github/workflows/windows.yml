@@ -125,7 +125,7 @@ jobs:
           $sig = Get-AuthenticodeSignature $bundle
           Write-Host "Signature: $($sig.Status) $($sig.StatusMessage)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bowtie-windows
           path: |
@@ -137,7 +137,7 @@ jobs:
 
       - name: Upload Store package
         if: ${{ hashFiles('windows/out/dist/*.msixupload') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bowtie-windows-store
           path: windows/out/dist/*.msixupload
