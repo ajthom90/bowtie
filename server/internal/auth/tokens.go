@@ -48,23 +48,28 @@ type Claims struct {
 	UserID   int64
 	Username string
 	Role     string
+	// TokenVersion is the user's token_version when the token was issued.
+	// Tokens from before this claim existed parse as 0, the column default.
+	TokenVersion int64
 }
 
 type accessClaims struct {
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	Username     string `json:"username"`
+	Role         string `json:"role"`
+	TokenVersion int64  `json:"tv,omitempty"`
 	jwt.RegisteredClaims
 }
 
 // NewAccessToken issues an HS256 JWT for u, expiring at now+15m.
-// Claims: sub (userID as string), "username", "role".
+// Claims: sub (userID as string), "username", "role", "tv" (token version).
 func (a *Auth) NewAccessToken(u store.User, now time.Time) (string, error) {
 	if len(a.Secret) == 0 {
 		return "", errors.New("auth: empty JWT secret")
 	}
 	claims := accessClaims{
-		Username: u.Username,
-		Role:     u.Role,
+		Username:     u.Username,
+		Role:         u.Role,
+		TokenVersion: u.TokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   strconv.FormatInt(u.ID, 10),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -104,9 +109,10 @@ func (a *Auth) ParseAccessToken(tok string, now time.Time) (Claims, error) {
 		return Claims{}, fmt.Errorf("invalid subject: %w", err)
 	}
 	return Claims{
-		UserID:   uid,
-		Username: ac.Username,
-		Role:     ac.Role,
+		UserID:       uid,
+		Username:     ac.Username,
+		Role:         ac.Role,
+		TokenVersion: ac.TokenVersion,
 	}, nil
 }
 

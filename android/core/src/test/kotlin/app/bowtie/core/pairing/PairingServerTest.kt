@@ -89,7 +89,12 @@ class PairingServerTest {
             if (!closed) closed = runCatching { sock.getInputStream().read() }.getOrDefault(-1) == -1
             assertTrue(closed)
         }
-        assertTrue((System.nanoTime() - start) / 1_000_000 < 7000)
+        // The server drops the socket at its 5 s deadline. The client only sees it
+        // when a write after that fails: the first write after the close draws a
+        // RST and the next one throws, so detection lands at about 6 s or about 7 s
+        // depending on whether the 5th write beats the deadline. The full drip
+        // would take 27 s, so 9 s still proves the whole-request deadline.
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 9000)
         assertServes(port, token)
     }
 

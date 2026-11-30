@@ -21,7 +21,7 @@ struct SettingsView: View {
     @FocusState private var focusedField: Field?
 
     /// Spec-mandated success copy (verbatim).
-    static let passwordChangedCopy = "Password changed."
+    static let passwordChangedCopy = "Password changed. Your other devices are signed out."
 
     var body: some View {
         ScrollView {

@@ -28,6 +28,22 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   and connections that send headers slowly or sit idle are closed.
 - **Server: new passwords must be at least 8 characters.** Existing
   shorter passwords still sign in.
+- **Changing a password signs out the account's other devices.** Changing
+  your own password, or an admin resetting it, now ends every session of
+  that account, including access tokens already handed out. The device you
+  changed it on stays signed in (the server returns it a new token pair;
+  the iOS and Android apps use it). Older app builds on that device are
+  asked to sign in again.
+- **Role changes and account deletion take effect at once.** Demoting or
+  deleting a user ends their sessions, and admin pages check the user's
+  current role in the database instead of the role written in their token,
+  so a removed admin no longer keeps admin access for up to 15 minutes.
+- **Only you (or an admin) can stop your stream.** Any signed-in account
+  could stop, or keep alive, another person's stream by its viewer ID, and
+  the "all tuners in use" reply handed those IDs to every account. Stopping
+  or heartbeating a stream with a sign-in now requires that it's yours or
+  that you're an admin (others get 403), and non-admins no longer see other
+  viewers' IDs in that reply.
 
 ### Fixed
 
@@ -47,15 +63,6 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   recordings now take audio focus, so they no longer play over a phone call
   or another app's music.
 - Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
-
-### Security
-
-- **Only you (or an admin) can stop your stream.** Any signed-in account
-  could stop, or keep alive, another person's stream by its viewer ID, and
-  the "all tuners in use" reply handed those IDs to every account. Stopping
-  or heartbeating a stream with a sign-in now requires that it's yours or
-  that you're an admin (others get 403), and non-admins no longer see other
-  viewers' IDs in that reply.
 
 ## [0.26.1] — 2026-10-14
 

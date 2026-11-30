@@ -144,6 +144,7 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	roleChanged := false
 	if req.Role != nil {
 		if *req.Role != "admin" && *req.Role != "viewer" {
 			writeError(w, http.StatusBadRequest, "role must be admin or viewer")
@@ -161,6 +162,7 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		roleChanged = *req.Role != u.Role
 		u.Role = *req.Role
 	}
 	if req.MaxQuality != nil {
@@ -179,6 +181,15 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 	if err := s.deps.Store.UpdateUser(u); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update user")
 		return
+	}
+	// A role change ends the user's sessions so the old role can't be used
+	// with tokens already handed out. (A password change does the same in
+	// UpdatePassword.)
+	if roleChanged {
+		if err := s.deps.Store.RevokeSessions(u.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to end user's sessions")
+			return
+		}
 	}
 	if req.Password != nil {
 		hash, err := auth.HashPassword(*req.Password)

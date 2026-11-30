@@ -622,7 +622,7 @@ func (s *Server) authorizeViewerRequest(viewerID string, r *http.Request) viewer
 	if raw == "" {
 		return viewerUnauthorized
 	}
-	claims, err := s.deps.Auth.ParseAccessToken(raw, time.Now().UTC())
+	claims, err := s.deps.Auth.Authenticate(raw, time.Now().UTC())
 	if err != nil {
 		return viewerUnauthorized
 	}

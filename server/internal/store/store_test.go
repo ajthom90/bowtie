@@ -758,3 +758,66 @@ func TestCompareGuideNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestPasswordAndRevokeEndRefreshTokens(t *testing.T) {
+	s := openTestStore(t)
+	mk := func(name string) int64 {
+		id, err := s.CreateUser(store.User{Username: name, PasswordHash: "h", Role: "viewer", CreatedAt: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	alice, bob := mk("alice"), mk("bob")
+	exp := time.Now().UTC().Add(time.Hour)
+	for _, tk := range []store.RefreshToken{
+		{UserID: alice, TokenHash: "a1", ExpiresAt: exp},
+		{UserID: alice, TokenHash: "a2", ExpiresAt: exp},
+		{UserID: bob, TokenHash: "b1", ExpiresAt: exp},
+	} {
+		if err := s.SaveRefreshToken(tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(hash string) bool {
+		_, err := s.RefreshTokenByHash(hash)
+		return errors.Is(err, sql.ErrNoRows)
+	}
+	version := func(id int64) int64 {
+		u, err := s.UserByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.TokenVersion
+	}
+
+	if err := s.UpdatePassword(alice, "h2"); err != nil {
+		t.Fatal(err)
+	}
+	if !gone("a1") || !gone("a2") || gone("b1") {
+		t.Fatal("UpdatePassword should delete only alice's refresh tokens")
+	}
+	if version(alice) != 1 || version(bob) != 0 {
+		t.Fatalf("versions after UpdatePassword: alice=%d bob=%d", version(alice), version(bob))
+	}
+
+	if err := s.RevokeSessions(bob); err != nil {
+		t.Fatal(err)
+	}
+	if !gone("b1") || version(bob) != 1 {
+		t.Fatal("RevokeSessions should delete bob's tokens and bump his version")
+	}
+	if err := s.RevokeSessions(9999); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("RevokeSessions unknown user: %v, want sql.ErrNoRows", err)
+	}
+
+	if err := s.SaveRefreshToken(store.RefreshToken{UserID: bob, TokenHash: "b2", ExpiresAt: exp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser(bob); err != nil {
+		t.Fatal(err)
+	}
+	if !gone("b2") {
+		t.Fatal("DeleteUser should delete the user's refresh tokens")
+	}
+}

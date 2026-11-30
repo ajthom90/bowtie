@@ -156,14 +156,23 @@ class BowtieClient(
         clearSessionKeepServer()
     }
 
+    /**
+     * Change the signed-in user's password. The server ends every session of
+     * the account and returns a fresh token pair for this device, which is
+     * applied so this device stays signed in. (Older servers reply 204 and
+     * keep existing sessions; nothing to apply then.)
+     */
     suspend fun changePassword(current: String, new: String): Unit = withContext(Dispatchers.IO) {
-        authed(
+        val body = authed(
             method = "POST",
             path = "/api/v1/me/password",
             bodyJson = BowtieJson.encodeToString(
                 ChangePasswordRequest(currentPassword = current, newPassword = new),
             ),
         )
+        if (body.isNotBlank()) {
+            applyTokens(BowtieJson.decodeFromString<TokenPair>(body))
+        }
     }
 
     suspend fun channels(): List<Channel> = withContext(Dispatchers.IO) {
