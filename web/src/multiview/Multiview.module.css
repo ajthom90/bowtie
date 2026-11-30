@@ -555,3 +555,47 @@
     min-height: 44px;
   }
 }
+
+/* ── "Still watching?" ─────────────────────────────────────────────────── */
+
+.idleNote {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  font-size: 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.idleBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 0.6);
+}
+
+.idleBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 24rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.idleTitle {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.idleText {
+  margin: 0;
+  font-size: 0.9rem;
+}

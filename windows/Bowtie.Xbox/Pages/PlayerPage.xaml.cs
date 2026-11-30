@@ -36,6 +36,8 @@ namespace BowtieXbox.Pages
 
         private readonly MediaPlayer _player;
         private readonly DispatcherTimer _titleTimer;
+        /// <summary>"Still watching?" clock (<see cref="PlayerViewModel.TickIdle"/>).</summary>
+        private readonly DispatcherTimer _idleTimer;
         private DisplayRequest? _displayRequest;
 
         private PlayerViewModel? _live;
@@ -62,6 +64,9 @@ namespace BowtieXbox.Pages
                 OnUi(() => OnPlaybackStateChanged(state));
             };
             PlayerElement.SetMediaPlayer(_player);
+
+            _idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _idleTimer.Tick += (_, __) => _live?.TickIdle();
 
             _titleTimer = new DispatcherTimer { Interval = TitleShownFor };
             _titleTimer.Tick += (_, __) =>
@@ -95,6 +100,7 @@ namespace BowtieXbox.Pages
             _live = new PlayerViewModel(AppServices.Client, caps, AppServices.App.User?.MaxQuality ?? "");
             _live.PropertyChanged += OnLiveChanged;
             _live.Play(channel);
+            _idleTimer.Start();
             Render();
         }
 
@@ -123,6 +129,7 @@ namespace BowtieXbox.Pages
             Window.Current.CoreWindow.KeyDown -= OnWindowKeyDown;
             if (!Tv.IsXbox) ApplicationView.GetForCurrentView().ExitFullScreenMode();
             _titleTimer.Stop();
+            _idleTimer.Stop();
             KeepScreenOn(false);
             TearDownMedia();
             // Detach before disposing: the element must not touch a closed player while unloading.
@@ -167,6 +174,26 @@ namespace BowtieXbox.Pages
 
         private void OnRetry(object sender, RoutedEventArgs e) => _live?.Retry();
 
+        private void OnKeepWatching(object sender, RoutedEventArgs e) => _live?.KeepWatching();
+
+        private void RenderIdle()
+        {
+            if (_leaving || _live == null) return;
+            if (_live.IdlePrompt is TimeSpan left)
+            {
+                IdleText.Text = IdleWatch.PromptText(left);
+                if (IdlePanel.Visibility != Visibility.Visible)
+                {
+                    IdlePanel.Visibility = Visibility.Visible;
+                    KeepWatchingButton.Focus(FocusState.Programmatic);
+                }
+            }
+            else
+            {
+                IdlePanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
         // ── Session state ───────────────────────────────────────────────────
 
         private void OnLiveChanged(object? sender, PropertyChangedEventArgs e)
@@ -180,6 +207,9 @@ namespace BowtieXbox.Pages
                 case nameof(PlayerViewModel.WeakSignalMessage):
                 case nameof(PlayerViewModel.SignalStats):
                     OnUi(RenderSignal);
+                    break;
+                case nameof(PlayerViewModel.IdlePrompt):
+                    OnUi(RenderIdle);
                     break;
                 default:
                     // Includes StartingText when Core's five-second slow-start flag flips.
@@ -197,6 +227,7 @@ namespace BowtieXbox.Pages
             switch (_live.State)
             {
                 case PlayerState.Starting _:
+                    KeepScreenOn(true);
                     StopMedia();
                     ShowOverlay(busy: true, title: _live.StartingText, body: null, retry: false);
                     break;
@@ -216,10 +247,17 @@ namespace BowtieXbox.Pages
                     break;
                 case PlayerState.Failed failed:
                     StopMedia();
-                    ShowOverlay(busy: false, title: "Can't play this channel", body: failed.Message, retry: true);
+                    // No session is held now: let the TV sleep if nobody comes back.
+                    KeepScreenOn(false);
+                    RetryButton.Content = failed.IdleStop ? IdleWatch.ResumeLabel : "Try again";
+                    ShowOverlay(busy: false,
+                        title: failed.IdleStop ? IdleWatch.StoppedTitle : "Can't play this channel",
+                        body: failed.Message, retry: true);
                     break;
                 case PlayerState.TunersBusy busy:
                     StopMedia();
+                    KeepScreenOn(false);
+                    RetryButton.Content = "Try again";
                     ShowOverlay(busy: false, title: TunersBusyCopy.Title,
                         body: TunersBusyCopy.Body(busy.Sessions, busy.OtherInUse), retry: true);
                     break;
@@ -275,7 +313,11 @@ namespace BowtieXbox.Pages
             ShowTitle();
         }
 
-        private void OnWindowKeyDown(CoreWindow sender, KeyEventArgs e) => ShowTitle();
+        private void OnWindowKeyDown(CoreWindow sender, KeyEventArgs e)
+        {
+            _live?.NoteActivity();
+            ShowTitle();
+        }
 
         private void ShowTitle()
         {
@@ -371,6 +413,7 @@ namespace BowtieXbox.Pages
         private void OnPlaybackStateChanged(MediaPlaybackState state)
         {
             if (_leaving || !_opened || _live == null) return;
+            _live.OnPausedChanged(state == MediaPlaybackState.Paused);
             if (state == MediaPlaybackState.Buffering) _live.OnPlaybackStalled();
             else if (state == MediaPlaybackState.Playing) _live.OnPlaybackRecovered();
         }

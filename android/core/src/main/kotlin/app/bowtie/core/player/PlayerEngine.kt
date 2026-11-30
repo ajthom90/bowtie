@@ -118,6 +118,10 @@ class PlayerEngine(
                     emitBitrate()
                     listener.onRecovered()
                     listener.onReady()
+                } else if (playbackState == Player.STATE_ENDED && player.playWhenReady) {
+                    // A live stream doesn't end: the server closed it (tuner lost,
+                    // session ended). The view model opens a new session.
+                    listener.onFailed(ViewerErrors.STREAM_STOPPED)
                 }
             }
 

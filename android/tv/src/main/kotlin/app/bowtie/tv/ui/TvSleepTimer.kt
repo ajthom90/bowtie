@@ -93,6 +93,8 @@ fun TvSleepWarning(
     focusRequester: FocusRequester,
     onKeepWatching: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The prompt; the sleep timer's by default ("Still watching?" passes its own). */
+    text: String = SleepTimer.promptText(remainingMs),
 ) {
     Row(
         modifier = modifier
@@ -102,7 +104,7 @@ fun TvSleepWarning(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = SleepTimer.promptText(remainingMs),
+            text = text,
             style = BowtieType.body,
             color = BowtieColors.text,
         )

@@ -22,6 +22,8 @@ import {
 import { createRecheckController, withWatchable } from '../guide/watchableModel'
 import { MultiviewPicker } from './MultiviewPicker'
 import { MultiviewTile } from './MultiviewTile'
+import { IDLE_PROMPT_TITLE, IDLE_STOPPED, idlePromptText } from '../player/idleModel'
+import { useIdleWatch } from '../player/useIdleWatch'
 import styles from './Multiview.module.css'
 
 type Props = {
@@ -42,6 +44,8 @@ export function Multiview({ onGuide }: Props) {
   const [channelsError, setChannelsError] = useState<string | null>(null)
   const [saved, setSaved] = useState<TileChannel[]>(() => loadSavedChannels())
   const [now, setNow] = useState(() => new Date())
+  /** "Still watching?" went unanswered and the tiles were stopped. */
+  const [idleStopped, setIdleStopped] = useState(false)
   const keySeq = useRef(0)
   const nextKey = useCallback(() => `t${++keySeq.current}`, [])
 
@@ -154,6 +158,20 @@ export function Multiview({ onGuide }: Props) {
     })
   }, [channels, saved])
 
+  // "Still watching?": tiles nobody has touched for hours let their tuners go.
+  // "Restore last" brings the same set back.
+  const idle = useIdleWatch({
+    enabled: mv.tiles.length > 0,
+    paused: false,
+    onStop: () => {
+      setMv(EMPTY_MULTIVIEW)
+      setIdleStopped(true)
+    },
+  })
+  useEffect(() => {
+    if (mv.tiles.length > 0) setIdleStopped(false)
+  }, [mv.tiles.length])
+
   const onPick = (channel: TileChannel) => {
     const p = picking
     setPicking(null)
@@ -207,6 +225,33 @@ export function Multiview({ onGuide }: Props) {
           </button>
         </div>
       </header>
+
+      {idleStopped ? (
+        <p className={styles.idleNote} role="status">
+          {IDLE_STOPPED} Press Restore last to watch again.
+        </p>
+      ) : null}
+
+      {idle.state.kind === 'prompt' ? (
+        <div className={styles.idleBackdrop}>
+          <div className={styles.idleBox} role="alertdialog" aria-labelledby="mv-idle-title">
+            <h2 id="mv-idle-title" className={styles.idleTitle}>
+              {IDLE_PROMPT_TITLE}
+            </h2>
+            <p className={styles.idleText} aria-live="polite">
+              {idlePromptText(idle.state, idle.now)}
+            </p>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={idle.keepWatching}
+              autoFocus
+            >
+              Keep watching
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       <main className={styles.grid} style={gridStyle} data-count={count}>
         {mv.tiles.map((t, i) => (

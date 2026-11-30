@@ -26,10 +26,18 @@
 '   Forward goes 10 s ahead but never past live; Options offers Go to live
 '   while behind. The top bar shows "Live" or "Live −1:30". A new stream
 '   (start, zap, quality) plays at the live point.
+' Recovery (bowtie.idle): when the bounded retries run out, or a live stream
+'   reports "finished" (the server ended it), or a heartbeat says the server
+'   no longer knows the viewer (404), a new session opens by itself, up to
+'   twice a minute. Only then does the error show, and the error screen lets
+'   go of the viewer (DELETE, heartbeat off) so it never holds a tuner.
+' Still watching? (bowtie.idle): paused 15 min or playing 4 h with no press →
+'   the prompt; no answer in 60 s → stop, free the tuner, offer Resume.
 
 import "pkg:/source/lib/BowtieClient.bs"
 import "pkg:/source/lib/Caps.bs"
 import "pkg:/source/lib/GuideLogic.bs"
+import "pkg:/source/lib/IdleWatch.bs"
 import "pkg:/source/lib/LiveSeek.bs"
 import "pkg:/source/lib/SleepTimer.bs"
 import "pkg:/source/lib/Tuners.bs"
@@ -117,6 +125,11 @@ sub init()
     m.sleep = bowtie.sleep.newState()
     ' Options offered by the open Sleep timer dialog (button index → option).
     m.sleepOptions = []
+    ' Recovery budget (bowtie.idle) and the "Still watching?" clock.
+    m.recovery = bowtie.idle.newRecovery()
+    m.lastActivitySec = 0
+    m.pausedSinceSec = 0
+    m.idlePrompt = false
 
     m.retryButton.observeField("buttonSelected", "onRetryButton")
     m.tunersRetryButton.observeField("buttonSelected", "onRetryButton")
@@ -125,6 +138,8 @@ sub init()
     m.chromeTimer.observeField("fire", "onChromeTimerFire")
     m.heartbeatTimer.observeField("fire", "onHeartbeatFire")
     m.sleepTimer.observeField("fire", "onSleepTick")
+    m.idleTimer = m.top.findNode("idleTimer")
+    if m.idleTimer <> invalid then m.idleTimer.observeField("fire", "onIdleTick")
     m.liveTimer.observeField("fire", "refreshLiveLabel")
     m.slowStartTimer.duration = bowtie.client.slowStartSeconds()
     m.slowStartTimer.observeField("fire", "onSlowStartFire")
@@ -178,6 +193,8 @@ sub onVisible()
         m.pendingCreateId = ""
         m.uiPhase = "idle"
         resetSleep()
+        bowtie.idle.resetRecovery(m.recovery)
+        noteActivity()
         observeApi()
         updateChromeLabels()
         updateDebugOverlay()
@@ -234,6 +251,7 @@ sub scheduleReplace()
     cancelPendingCreate()
     m.gen = m.gen + 1
     gen = m.gen
+    m.autoRestart = false
     m.is422Retry = false
     m.retryAttempt = 0
     m.retryTimer.control = "stop"
@@ -326,6 +344,7 @@ sub teardownSession(markClosed as boolean)
     stopSlowStartTimer()
     m.awaitingFirstFrame = false
     stopHeartbeat()
+    stopIdleWatch()
     clearSignal()
     cancelPendingCreate()
     m.pendingCreateId = ""
@@ -362,6 +381,8 @@ sub onApiResponse()
                 updateSignal(resp.data)
             else if bowtie.client.isParental(resp.error)
                 handleParentalStop(resp.error)
+            else if resp.error <> invalid and resp.error.code = 404
+                handleViewerGone()
             end if
         end if
         return
@@ -413,6 +434,9 @@ sub handleCreateResponse(resp as object)
         m.retryAttempt = 0
         m.is422Retry = false
         startHeartbeat()
+        ' An automatic restart is not someone watching: keep the idle clock.
+        startIdleWatch(m.autoRestart <> true)
+        m.autoRestart = false
         startPlayback(playlistUrl)
         return
     end if
@@ -639,6 +663,13 @@ sub onVideoState()
     m.lastVideoState = st
     updateDebugOverlay()
 
+    ' "Still watching?" waits less while paused.
+    if st = "paused"
+        if m.pausedSinceSec = 0 then m.pausedSinceSec = nowSec()
+    else if st <> "stopped" and st <> "none"
+        m.pausedSinceSec = 0
+    end if
+
     if m.uiPhase <> "playing" and m.uiPhase <> "starting" then return
 
     if st = "error"
@@ -653,6 +684,7 @@ sub onVideoState()
         end if
         ' Successful frame → reset mid-play retry counter.
         m.retryAttempt = 0
+        bowtie.idle.markHealthy(m.recovery, nowSec())
         bowtie.live.seekLanded(m.live)
         ' Joining a stream already running starts at the server's oldest
         ' segment, up to its whole buffer behind: go to live instead.
@@ -660,6 +692,11 @@ sub onVideoState()
         refreshLiveLabel()
     else if st = "paused"
         refreshLiveLabel()
+    else if st = "finished"
+        ' A live stream doesn't finish: the server ended it (tuner lost, the
+        ' playlist closed). Re-binding the same playlist won't help.
+        print "[player] live stream finished"
+        restartOrFail()
     end if
     ' "buffering" before the first frame keeps the spinner (and the
     ' slow-start note) up; mid-play the Video node shows its own.
@@ -754,7 +791,7 @@ end function
 sub startBoundedRetry()
     if m.retryAttempt >= 3
         print "[player] stream stopped after 3 retries: errorCode=" + m.lastErrorCode.toStr() + " errorMsg=" + m.lastErrorMsg
-        showFailed(bowtie.client.streamStoppedText(), "")
+        restartOrFail()
         return
     end if
 
@@ -781,6 +818,92 @@ sub onRetryTimerFire()
     startPlayback(m.playlistUrl)
 end sub
 
+' A failure retrying the same playlist can't fix: open a new session (within
+' the bowtie.idle budget), else show the error (which frees the tuner).
+sub restartOrFail()
+    if bowtie.idle.allowRestart(m.recovery, nowSec())
+        print "[player] opening a new session"
+        scheduleReplace()
+        m.autoRestart = true
+        showStarting("Reconnecting…")
+        return
+    end if
+    showFailed(bowtie.client.streamStoppedText(), "")
+end sub
+
+' A heartbeat says the server no longer knows the viewer (reaped, or the
+' server restarted). Only for the viewer still playing.
+sub handleViewerGone()
+    if m.activeViewerId = invalid or m.activeViewerId = "" then return
+    if m.lastHeartbeatViewerId <> m.activeViewerId then return
+    if m.uiPhase <> "playing" and m.uiPhase <> "starting" then return
+    ' Already gone on the server: nothing to DELETE.
+    m.activeViewerId = ""
+    restartOrFail()
+end sub
+
+' Let go of the viewer: DELETE it and stop beating, so an error screen never
+' holds a tuner. Try again opens a new one.
+sub releaseViewer()
+    stopHeartbeat()
+    stopIdleWatch()
+    m.retryTimer.control = "stop"
+    if m.activeViewerId <> invalid and m.activeViewerId <> ""
+        enqueueDelete(m.activeViewerId)
+        m.activeViewerId = ""
+    end if
+    m.playlistUrl = ""
+end sub
+
+' ── Still watching? ─────────────────────────────────────────────────────────
+
+sub noteActivity()
+    m.lastActivitySec = nowSec()
+end sub
+
+sub startIdleWatch(countsAsActivity as boolean)
+    if countsAsActivity then noteActivity()
+    m.pausedSinceSec = 0
+    hideIdlePrompt()
+    if m.idleTimer <> invalid
+        m.idleTimer.control = "stop"
+        m.idleTimer.control = "start"
+    end if
+end sub
+
+sub stopIdleWatch()
+    if m.idleTimer <> invalid then m.idleTimer.control = "stop"
+    hideIdlePrompt()
+end sub
+
+sub hideIdlePrompt()
+    if m.idlePrompt = true
+        m.idlePrompt = false
+        m.sleepWarning.visible = false
+    end if
+end sub
+
+sub onIdleTick()
+    if m.top.visible <> true then return
+    if m.uiPhase <> "playing" and m.uiPhase <> "starting" then return
+    r = bowtie.idle.state(nowSec(), m.lastActivitySec, m.pausedSinceSec)
+    if r.kind = "stop"
+        stopIdleWatch()
+        print "[player] nobody watching: stopping to free the tuner"
+        showFailed(bowtie.idle.stoppedTitle(), bowtie.idle.stoppedDetail())
+        m.retryButton.text = "Resume"
+        return
+    end if
+    if r.kind = "prompt"
+        if m.idlePrompt <> true then announce("Still watching? Press OK to keep watching.")
+        m.idlePrompt = true
+        m.sleepWarningLabel.text = bowtie.idle.promptText(r.remaining)
+        m.sleepWarning.visible = true
+    else
+        hideIdlePrompt()
+    end if
+end sub
+
 ' ── UI phases ────────────────────────────────────────────────────────────────
 
 sub showStarting(message as string)
@@ -793,6 +916,13 @@ end sub
 
 sub showFailed(title as string, detail as string)
     m.uiPhase = "failed"
+    ' A create still in flight (a restart) must not start playing under the
+    ' error: hang it up, and a late answer fails the gen check (and is deleted).
+    cancelPendingCreate()
+    m.gen = m.gen + 1
+    m.debounceTimer.control = "stop"
+    releaseViewer()
+    m.retryButton.text = "Try again"
     clearSignal()
     stopVideo()
     hideLoading()
@@ -807,6 +937,7 @@ end sub
 
 sub showTunersBusy(sessions as object)
     m.uiPhase = "tunersBusy"
+    releaseViewer()
     clearSignal()
     stopVideo()
     hideLoading()
@@ -875,6 +1006,7 @@ sub onRetryButton()
     if m.top.channelId = invalid or m.top.channelId = 0 then return
     m.authRetried = false
     m.retryAttempt = 0
+    bowtie.idle.resetRecovery(m.recovery)
     scheduleReplace()
 end sub
 
@@ -1050,6 +1182,8 @@ sub onSleepTick()
         return
     end if
     if m.sleep.active <> true then m.sleepTimer.control = "stop"
+    ' The idle "Still watching?" uses the same banner and takes precedence.
+    if m.idlePrompt = true then return
     if r.warning = true
         m.sleepWarningLabel.text = bowtie.sleep.promptText(r.remaining)
         m.sleepWarning.visible = true
@@ -1139,6 +1273,7 @@ sub zap(delta as integer)
     if ch.name <> invalid then m.top.channelName = ch.name
     m.authRetried = false
     m.is422Retry = false
+    bowtie.idle.resetRecovery(m.recovery)
     updateChromeLabels()
     scheduleReplace()
 end sub
@@ -1147,6 +1282,18 @@ end sub
 
 function onKeyEvent(key as string, press as boolean) as boolean
     if press <> true then return false
+
+    ' "Still watching?": OK answers it; other keys don't dismiss it unread.
+    if m.idlePrompt = true
+        if key = "OK"
+            noteActivity()
+            hideIdlePrompt()
+            onSleepTick()
+            return true
+        end if
+        if key <> "back" then return true
+    end if
+    noteActivity()
 
     ' Sleep timer's last minute: OK keeps watching (before play/pause).
     if key = "OK" and m.sleepWarning.visible = true

@@ -104,8 +104,14 @@ class ParentalTest {
         val c = loggedIn()
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"bad token"}"""))
         assertNull(c.heartbeat("v1", "tok")) // must not throw; signal unknown
+        // 404 is different: the viewer is gone, and the player opens a new one.
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"viewer not found"}"""))
-        assertNull(c.heartbeat("v1", "tok")) // must not throw; signal unknown
+        try {
+            c.heartbeat("v1", "tok")
+            fail("expected NotFound")
+        } catch (e: BowtieError.NotFound) {
+            // expected
+        }
     }
 
     @Test

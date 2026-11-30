@@ -8,6 +8,8 @@ export type StartError = {
   tunerBusy: boolean
   /** Offer Try again (pointless when parental controls block the program). */
   retry: boolean
+  /** Label for the retry button (default "Try again"). */
+  retryLabel?: string
 }
 
 /** 403 `{"code": "parental"}`: parental controls block this channel or program. */

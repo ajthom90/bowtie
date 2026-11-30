@@ -1,4 +1,5 @@
 import Hls from 'hls.js'
+import { createRecoveryPolicy } from '../player/recoveryModel'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type CommercialBreak, type Recording } from '../api/client'
 import { CANT_PLAY_HERE, STREAM_STOPPED, viewerErrorText } from '../api/errorText'
@@ -221,9 +222,22 @@ export function RecordingPlayer({ recording, onBack, autoResume = false }: Props
             /* autoplay may be blocked; the controls still work */
           })
         })
+        // One in-place recovery per kind (a recording holds no tuner, so
+        // there is no session to restart) before showing the error.
+        const recovery = createRecoveryPolicy({ maxRestarts: 0 })
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (data.fatal) {
             console.warn('Playback error:', data.type, data.details, data.error)
+            const kind =
+              data.type === Hls.ErrorTypes.NETWORK_ERROR
+                ? 'network'
+                : data.type === Hls.ErrorTypes.MEDIA_ERROR
+                  ? 'media'
+                  : 'other'
+            const action = recovery.next(kind, Date.now())
+            // Nothing to reload in place if the playlist never loaded.
+            if (action === 'reload' && hls.levels.length > 0) return hls.startLoad()
+            if (action === 'recoverMedia') return hls.recoverMediaError()
             setPhase({
               kind: 'error',
               message:

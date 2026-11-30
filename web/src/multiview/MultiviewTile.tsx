@@ -1,9 +1,11 @@
 import Hls from 'hls.js'
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { ApiError } from '../api/client'
 import { CANT_PLAY_HERE, STREAM_STOPPED } from '../api/errorText'
 import { useAuth } from '../auth/AuthContext'
 import { canPlayNativeHls, detectCaps } from '../player/caps'
 import { isParentalBlock, startErrorFrom, type StartError } from '../player/errorModel'
+import { RECONNECTING, createRecoveryPolicy, type FailureKind } from '../player/recoveryModel'
 import { createHeartbeatController } from '../player/seekModel'
 import { bestEffortDelete, streamTokenFromPlaylist } from '../player/sessionStop'
 import { startingText, useSlowStart } from '../player/startingNote'
@@ -41,6 +43,10 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
   /** The browser refused to play this tile with sound until a tap. */
   const [soundBlocked, setSoundBlocked] = useState(false)
   const [epoch, setEpoch] = useState(0)
+  /** Automatic recovery budget; kept across the sessions it opens. */
+  const recoveryRef = useRef(createRecoveryPolicy())
+  /** An automatic restart is opening a new session. */
+  const [reconnecting, setReconnecting] = useState(false)
 
   const { channelId } = tile.channel
   const { profile } = tile
@@ -52,19 +58,25 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
     let viewerId: string | null = null
     let playlistUrl: string | null = null
     let hls: Hls | null = null
-    const heartbeat = createHeartbeatController({
-      send: () => {
-        const token = playlistUrl ? streamTokenFromPlaylist(playlistUrl) : null
-        if (!viewerId || !token) return
-        void client.heartbeat(viewerId, token).catch((err: unknown) => {
-          if (isParentalBlock(err)) {
-            viewerId = null
-            release()
-            setError(startErrorFrom(err))
-          }
-        })
-      },
-    })
+    const heartbeatSend = () => {
+      const token = playlistUrl ? streamTokenFromPlaylist(playlistUrl) : null
+      if (!viewerId || !token) return
+      const id = viewerId
+      void client.heartbeat(viewerId, token).catch((err: unknown) => {
+        if (cancelled || viewerId !== id) return
+        if (isParentalBlock(err)) {
+          viewerId = null
+          release()
+          setError(startErrorFrom(err))
+        } else if (err instanceof ApiError && err.status === 404) {
+          // The server no longer knows this viewer (reaped while the page
+          // slept, or a server restart): open a new one.
+          viewerId = null
+          fail('other', STREAM_STOPPED)
+        }
+      })
+    }
+    const heartbeat = createHeartbeatController({ send: () => heartbeatSend() })
 
     let attached = false
     // Stops the viewer (keepalive, so it survives navigation and tab close).
@@ -81,6 +93,8 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
       const video = videoRef.current
       if (video && attached) {
         attached = false
+        video.onerror = null
+        video.onplaying = null
         video.removeAttribute('src')
         video.load()
       }
@@ -88,6 +102,29 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
         const token = playlistUrl ? streamTokenFromPlaylist(playlistUrl) : null
         bestEffortDelete(viewerId, localStorage.getItem('bowtie.accessToken'), token)
         viewerId = null
+      }
+    }
+
+    // A playback error: recover by itself first, and only show the error (and
+    // let go of the tuner) once that fails.
+    const fail = (kind: FailureKind, message: string) => {
+      if (cancelled) return
+      const action = recoveryRef.current.next(kind, Date.now())
+      if (action === 'reload' && hls && hls.levels.length > 0) {
+        hls.startLoad()
+        return
+      }
+      if (action === 'recoverMedia' && hls) {
+        hls.recoverMediaError()
+        return
+      }
+      release()
+      if (action === 'giveUp') {
+        setReconnecting(false)
+        setError({ ...PLAYBACK_FAILED, message })
+      } else {
+        setReconnecting(true)
+        setEpoch((n) => n + 1)
       }
     }
 
@@ -114,14 +151,18 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal || cancelled) return
           console.warn('Playback error:', data.type, data.details, data.error)
-          release()
-          setError(
-            data.type === Hls.ErrorTypes.NETWORK_ERROR
-              ? { ...PLAYBACK_FAILED, message: STREAM_STOPPED }
-              : PLAYBACK_FAILED,
-          )
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) fail('network', STREAM_STOPPED)
+          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) fail('media', PLAYBACK_FAILED.message)
+          else fail('other', PLAYBACK_FAILED.message)
         })
+        hls.on(Hls.Events.FRAG_BUFFERED, () => setReconnecting(false))
+        video.onplaying = () => recoveryRef.current.healthy(Date.now())
       } else if (canPlayNativeHls()) {
+        video.onerror = () => fail('other', STREAM_STOPPED)
+        video.onplaying = () => {
+          setReconnecting(false)
+          recoveryRef.current.healthy(Date.now())
+        }
         video.src = url
         play(video)
       } else {
@@ -142,17 +183,23 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
           return
         }
         setLoading(false)
+        recoveryRef.current.sessionStarted()
         attach(res.playlistUrl)
         if (!released) heartbeat.start()
       },
       (err: unknown) => {
         if (cancelled) return
         setLoading(false)
+        setReconnecting(false)
         setError(startErrorFrom(err))
       },
     )
 
-    const onVis = () => heartbeat.handleVisibilityChange(document.visibilityState)
+    const onVis = () => {
+      heartbeat.handleVisibilityChange(document.visibilityState)
+      // Back on the page: check the viewer is still there now, not 15 s later.
+      if (document.visibilityState === 'visible' && heartbeat.isRunning()) heartbeatSend()
+    }
     // Back from the back/forward cache after pagehide stopped the viewer: start again.
     const onShow = (e: PageTransitionEvent) => {
       if (e.persisted && released && !cancelled) setEpoch((n) => n + 1)
@@ -228,7 +275,9 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
     >
       <video ref={videoRef} className={styles.video} playsInline autoPlay muted />
 
-      {loading && !error ? <div className={styles.tileStatus}>{startingText(slowStart)}</div> : null}
+      {(loading || reconnecting) && !error ? (
+        <div className={styles.tileStatus}>{reconnecting ? RECONNECTING : startingText(slowStart)}</div>
+      ) : null}
 
       {error ? (
         <div className={styles.tileError} role="alert">
@@ -238,7 +287,10 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
               <button
                 type="button"
                 className={`${styles.btn} ${styles.btnPrimary}`}
-                onClick={() => setEpoch((n) => n + 1)}
+                onClick={() => {
+                  recoveryRef.current.reset()
+                  setEpoch((n) => n + 1)
+                }}
               >
                 Try again
               </button>

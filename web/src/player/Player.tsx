@@ -7,12 +7,15 @@ import {
   type ChangeEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { type CreateSessionResponse, type ReceptionSignal, type SessionMeta } from '../api/client'
+import { ApiError, type CreateSessionResponse, type ReceptionSignal, type SessionMeta } from '../api/client'
 import { CANT_PLAY_HERE, STREAM_STOPPED } from '../api/errorText'
 import { useAuth } from '../auth/AuthContext'
 import type { WatchTarget } from '../guide/Guide'
 import { canPlayNativeHls, detectCaps } from './caps'
 import { isParentalBlock, startErrorFrom, type StartError } from './errorModel'
+import { IDLE_PROMPT_TITLE, IDLE_STOPPED, idlePromptText } from './idleModel'
+import { RECONNECTING, createRecoveryPolicy, type FailureKind } from './recoveryModel'
+import { useIdleWatch } from './useIdleWatch'
 import { QUALITY_HINT, QualitySheet, useIsNarrow } from './QualitySheet'
 import {
   audioTrackLabel,
@@ -43,6 +46,8 @@ const QUALITY_OPTIONS = PROFILES.map((p) => ({
   value: p,
   label: p.charAt(0).toUpperCase() + p.slice(1),
 }))
+
+const PICTURE_STOPPED = 'The picture stopped playing. Try again or pick a lower quality.'
 
 const OVERLAY_HIDE_MS = 3000
 const LIVE_WINDOW_POLL_MS = 250
@@ -146,6 +151,10 @@ export function Player({ target, onBack }: Props) {
   const heartbeatRef = useRef<ReturnType<typeof createHeartbeatController> | null>(null)
   /** Suppress out-of-window auto-jump while the user is scrubbing. */
   const scrubbingRef = useRef(false)
+  /** Automatic recovery budget; kept across the sessions it opens. */
+  const recoveryRef = useRef(createRecoveryPolicy())
+  /** Latest failure handler, for hls.js and video callbacks. */
+  const failureRef = useRef<(kind: FailureKind, message: string) => void>(() => {})
 
   const [profile, setProfile] = useState<Profile>('original')
   const [sessionMeta, setSessionMeta] = useState<SessionMeta | null>(null)
@@ -170,6 +179,10 @@ export function Player({ target, onBack }: Props) {
     bufferLength: null,
   })
   const [sessionEpoch, setSessionEpoch] = useState(0)
+  /** An automatic restart is opening a new session ("Reconnecting…"). */
+  const [reconnecting, setReconnecting] = useState(false)
+  const errorRef = useRef<StartError | null>(null)
+  errorRef.current = error
   const [audioTracks, setAudioTracks] = useState<{ name?: string; lang?: string }[]>([])
   const [audioIdx, setAudioIdx] = useState(0)
   const [hasCaptions, setHasCaptions] = useState(false)
@@ -219,6 +232,7 @@ export function Player({ target, onBack }: Props) {
     setPlayingHeight(null)
     const video = videoRef.current
     if (video) {
+      video.onerror = null
       video.removeAttribute('src')
       video.load()
     }
@@ -334,18 +348,21 @@ export function Player({ target, onBack }: Props) {
         })
       })
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          console.warn('Playback error:', data.type, data.details, data.error)
-          setError({
-            message: data.type === Hls.ErrorTypes.NETWORK_ERROR
-              ? STREAM_STOPPED
-              : 'The picture stopped playing. Try again or pick a lower quality.',
-            tunerBusy: false,
-            retry: true,
-          })
+        if (!data.fatal || hlsRef.current !== hls) return
+        console.warn('Playback error:', data.type, data.details, data.error)
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          failureRef.current('network', STREAM_STOPPED)
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          failureRef.current('media', PICTURE_STOPPED)
+        } else {
+          failureRef.current('other', PICTURE_STOPPED)
         }
       })
     } else if (canPlayNativeHls()) {
+      video.onerror = () => {
+        console.warn('Playback error:', video.error?.code, video.error?.message)
+        failureRef.current('other', STREAM_STOPPED)
+      }
       video.src = playlistUrl
       void video.play().catch(() => {
         /* autoplay may require mute */
@@ -385,6 +402,50 @@ export function Player({ target, onBack }: Props) {
     saveTrackPrefs({ ...loadTrackPrefs(), captions: next })
   }, [])
 
+  /**
+   * Let go of the open viewer (tuner) and show `err` instead of the picture.
+   * Used when recovery gives up and when "Still watching?" goes unanswered.
+   */
+  const stopWithError = useCallback((err: StartError) => {
+    heartbeatRef.current?.stop()
+    attemptRef.current?.release()
+    viewerIdRef.current = null
+    playlistUrlRef.current = null
+    destroyHls()
+    setReconnecting(false)
+    setError(err)
+  }, [])
+
+  // A playback error: recover by itself first (see recoveryModel), and only
+  // show the error once that fails, letting go of the tuner at the same time.
+  failureRef.current = (kind, message) => {
+    const action = recoveryRef.current.next(kind, Date.now())
+    const hls = hlsRef.current
+    // A playlist that never loaded has nothing to reload in place (startLoad
+    // is a no-op then): open a new session instead.
+    if (action === 'reload' && hls && hls.levels.length > 0) {
+      hls.startLoad()
+      showNotice(RECONNECTING)
+    } else if (action === 'recoverMedia' && hls) {
+      hls.recoverMediaError()
+      showNotice(RECONNECTING)
+    } else if (action === 'restart' || action === 'reload' || action === 'recoverMedia') {
+      setReconnecting(true)
+      setSessionEpoch((n) => n + 1)
+    } else {
+      stopWithError({ message, tunerBusy: false, retry: true })
+    }
+  }
+
+  // Playing picture: after a minute of it, a later failure gets a full recovery budget.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const onPlaying = () => recoveryRef.current.healthy(Date.now())
+    video.addEventListener('playing', onPlaying)
+    return () => video.removeEventListener('playing', onPlaying)
+  }, [])
+
   // Open the viewer for this channel and quality (again on Try again). Starting
   // can take up to about 50 s: whichever of "created" and "cleanup" (Back, a new quality,
   // StrictMode's dev remount) comes second stops the viewer, so leaving while
@@ -412,11 +473,13 @@ export function Player({ target, onBack }: Props) {
       } catch (err) {
         if (attempt.released) return
         setLoading(false)
+        setReconnecting(false)
         // 403 code "parental": the server's message, without Try again.
         setError(startErrorFrom(err))
         return
       }
       if (!attempt.resolve({ viewerId: res.viewerId, playlistUrl: res.playlistUrl })) return
+      recoveryRef.current.sessionStarted()
       viewerIdRef.current = res.viewerId
       playlistUrlRef.current = res.playlistUrl
       setSessionMeta(res.session ?? null)
@@ -456,7 +519,10 @@ export function Player({ target, onBack }: Props) {
       attemptRef.current?.release()
     }
     const onShow = (e: PageTransitionEvent) => {
-      if (e.persisted && attemptRef.current?.released) setSessionEpoch((n) => n + 1)
+      // Not after an error or "Still watching?" stop: those wait for the viewer.
+      if (e.persisted && attemptRef.current?.released && !errorRef.current) {
+        setSessionEpoch((n) => n + 1)
+      }
     }
     window.addEventListener('beforeunload', onHide)
     window.addEventListener('pagehide', onHide)
@@ -496,6 +562,12 @@ export function Player({ target, onBack }: Props) {
           viewerIdRef.current = null
           destroyHls()
           setError(startErrorFrom(err))
+          return
+        }
+        // 404: the server no longer knows this viewer (it was reaped while the
+        // page slept, or the server restarted). Open a new one.
+        if (err instanceof ApiError && err.status === 404 && viewerIdRef.current === id) {
+          failureRef.current('other', STREAM_STOPPED)
         }
         },
       )
@@ -511,6 +583,9 @@ export function Player({ target, onBack }: Props) {
 
     const onVis = () => {
       ctrl.handleVisibilityChange(document.visibilityState)
+      // Back on the page (a phone woke up): check the viewer is still there
+      // now, instead of up to 15 s later.
+      if (document.visibilityState === 'visible' && ctrl.isRunning()) send()
     }
     document.addEventListener('visibilitychange', onVis)
     return () => {
@@ -589,6 +664,17 @@ export function Player({ target, onBack }: Props) {
   // "Starting stream…" (and its slow-start note) stays up until the first frame.
   const starting = showsStarting(loading, awaitingFrame, !!error)
   const slowStart = useSlowStart(starting, `${target.channelId}|${profile}|${sessionEpoch}`)
+  useEffect(() => {
+    if (!starting) setReconnecting(false)
+  }, [starting])
+
+  // "Still watching?": a paused or untouched player lets its tuner go.
+  const idle = useIdleWatch({
+    enabled: !loading && !error,
+    paused: !playing,
+    onStop: () =>
+      stopWithError({ message: IDLE_STOPPED, tunerBusy: false, retry: true, retryLabel: 'Resume' }),
+  })
 
   // Sync play state from video element.
   useEffect(() => {
@@ -642,11 +728,13 @@ export function Player({ target, onBack }: Props) {
   }
 
   const onQualitySelect = (e: ChangeEvent<HTMLSelectElement>) => {
+    recoveryRef.current.reset()
     setProfile(e.target.value as Profile)
     bumpOverlay()
   }
 
   const onQualityChange = (next: string) => {
+    recoveryRef.current.reset()
     setProfile(next as Profile)
     bumpOverlay()
   }
@@ -669,6 +757,7 @@ export function Player({ target, onBack }: Props) {
   }
 
   const onRetry = () => {
+    recoveryRef.current.reset()
     setSessionEpoch((n) => n + 1)
   }
 
@@ -702,7 +791,7 @@ export function Player({ target, onBack }: Props) {
 
         {starting ? (
           <div className={styles.loading} role="status" aria-live="polite">
-            {startingText(slowStart)}
+            {reconnecting ? RECONNECTING : startingText(slowStart)}
           </div>
         ) : null}
 
@@ -719,9 +808,36 @@ export function Player({ target, onBack }: Props) {
             <div className={styles.errorActions}>
               {error.retry ? (
                 <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={onRetry}>
-                  Try again
+                  {error.retryLabel ?? 'Try again'}
                 </button>
               ) : null}
+              <button type="button" className={styles.btn} onClick={onBackClick}>
+                Back to guide
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {idle.state.kind === 'prompt' ? (
+          <div className={styles.errorBox} role="alertdialog" aria-labelledby="idle-title">
+            <p id="idle-title" className={styles.errorMsg}>
+              <strong>{IDLE_PROMPT_TITLE}</strong>
+            </p>
+            <p className={styles.errorMsg} aria-live="polite">
+              {idlePromptText(idle.state, idle.now)}
+            </p>
+            <div className={styles.errorActions}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  idle.keepWatching()
+                }}
+                autoFocus
+              >
+                Keep watching
+              </button>
               <button type="button" className={styles.btn} onClick={onBackClick}>
                 Back to guide
               </button>

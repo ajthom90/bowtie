@@ -5,6 +5,12 @@ internal sealed class ManualTimeProvider : TimeProvider
 {
     private readonly List<Timer> _timers = new();
     private TimeSpan _elapsed;
+    private static readonly DateTimeOffset Epoch = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        lock (_timers) return Epoch + _elapsed;
+    }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {

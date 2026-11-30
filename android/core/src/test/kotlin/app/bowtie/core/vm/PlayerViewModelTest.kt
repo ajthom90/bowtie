@@ -3,6 +3,7 @@ package app.bowtie.core.vm
 import app.bowtie.core.BowtieClient
 import app.bowtie.core.Channel
 import app.bowtie.core.ClientCaps
+import app.bowtie.core.IdleWatch
 import app.bowtie.core.InMemoryTokenStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -75,6 +76,10 @@ class PlayerViewModelTest {
     /** Heartbeat answer (status, body). */
     @Volatile
     private var heartbeatResponse: Pair<Int, String> = 204 to ""
+
+    /** Wall clock for recovery and "Still watching?". */
+    @Volatile
+    private var clockMs: Long = 1_000_000L
 
     @Before
     fun setUp() {
@@ -197,6 +202,7 @@ class PlayerViewModelTest {
         /** When true, heartbeats use virtual [delay] so cadence tests can advance time. */
         enableHeartbeat: Boolean = false,
     ): PlayerViewModel = PlayerViewModel(
+        nowMs = { clockMs },
         client = client,
         caps = sampleCaps,
         debounceMs = debounceMs,
@@ -868,6 +874,129 @@ class PlayerViewModelTest {
         heartbeatResponse = 204 to ""
         beatOnce(vm, 2)
         assertNull(vm.signal.value)
+        vm.stop()
+        runCurrent()
+    }
+
+    // ── Automatic recovery and "Still watching?" ───────────────────────────
+
+    @Test
+    fun playbackFailureOpensANewSessionTwiceThenFailsAndFreesTheTuner() = runTest {
+        installMain()
+        val client = authedClient()
+        val vm = makeVm(client, this)
+        playThroughDebounce(vm, ch1)
+
+        vm.onPlaybackFailed("stopped")
+        assertTrue(vm.reconnecting.value)
+        assertEquals("Reconnecting…", PlayerViewModel.startingText(false, vm.reconnecting.value))
+        advanceDebounceAndPump { (vm.state.value as? PlayerViewModel.State.Playing)?.s?.viewerId == "viewer-2" }
+        assertFalse(vm.reconnecting.value)
+
+        vm.onPlaybackFailed("stopped")
+        advanceDebounceAndPump { (vm.state.value as? PlayerViewModel.State.Playing)?.s?.viewerId == "viewer-3" }
+
+        vm.onPlaybackFailed("stopped")
+        assertEquals(PlayerViewModel.State.Failed("stopped"), vm.state.value)
+        advanceDebounceAndPump(debounceMs = 0) {
+            sessionDeletes().any { it.path == "/api/v1/sessions/viewer-3" }
+        }
+        assertEquals(3, sessionCreates().size)
+
+        // Retry starts over with a fresh budget.
+        playThroughDebounce(vm, ch1)
+        vm.onPlaybackFailed("stopped")
+        advanceDebounceAndPump { (vm.state.value as? PlayerViewModel.State.Playing)?.s?.viewerId == "viewer-5" }
+        vm.stop()
+        runCurrent()
+    }
+
+    @Test
+    fun secondAuthErrorFailsAndDeletesTheViewer() = runTest {
+        installMain()
+        val client = authedClient()
+        val vm = makeVm(client, this)
+        playThroughDebounce(vm, ch1)
+        vm.onPlaybackAuthError()
+        advanceDebounceAndPump { (vm.state.value as? PlayerViewModel.State.Playing)?.s?.viewerId == "viewer-2" }
+        vm.onPlaybackAuthError()
+        assertTrue(vm.state.value is PlayerViewModel.State.Failed)
+        advanceDebounceAndPump(debounceMs = 0) {
+            sessionDeletes().any { it.path == "/api/v1/sessions/viewer-2" }
+        }
+    }
+
+    @Test
+    fun heartbeat404OpensANewSessionWithoutDeletingTheGoneOne() = runTest {
+        installMain()
+        val client = authedClient()
+        val vm = makeVm(client, this, enableHeartbeat = true)
+        playThroughDebounce(vm, ch1)
+
+        heartbeatResponse = 404 to """{"error":"viewer not found"}"""
+        advanceTimeBy(PlayerViewModel.HEARTBEAT_INTERVAL_MS)
+        // The beat goes out on IO: wait until the 404 has led to a new session before beats get 204.
+        advanceDebounceAndPump { sessionCreates().size >= 2 }
+        heartbeatResponse = 204 to ""
+        advanceDebounceAndPump {
+            (vm.state.value as? PlayerViewModel.State.Playing)?.s?.viewerId == "viewer-2"
+        }
+        assertTrue(sessionDeletes().none { it.path == "/api/v1/sessions/viewer-1" })
+        vm.stop()
+        runCurrent()
+    }
+
+    @Test
+    fun pausedFifteenMinutesAsksThenStopsAndFreesTheTuner() = runTest {
+        installMain()
+        val client = authedClient()
+        val vm = makeVm(client, this)
+        playThroughDebounce(vm, ch1)
+        vm.onPausedChanged(true)
+
+        clockMs += IdleWatch.PAUSED_PROMPT_MS - 1_000
+        vm.tickIdle()
+        assertNull(vm.idlePromptMs.value)
+
+        clockMs += 1_000
+        vm.tickIdle()
+        assertEquals(60_000L, vm.idlePromptMs.value)
+
+        // A stray touch doesn't answer it.
+        vm.noteActivity()
+        clockMs += 60_000
+        vm.tickIdle()
+        assertEquals(
+            PlayerViewModel.State.Failed(IdleWatch.STOPPED_MESSAGE, idleStop = true),
+            vm.state.value,
+        )
+        assertNull(vm.idlePromptMs.value)
+        advanceDebounceAndPump(debounceMs = 0) {
+            sessionDeletes().any { it.path == "/api/v1/sessions/viewer-1" }
+        }
+    }
+
+    @Test
+    fun keepWatchingAndInputStartTheClockOver() = runTest {
+        installMain()
+        val client = authedClient()
+        val vm = makeVm(client, this)
+        playThroughDebounce(vm, ch1)
+
+        clockMs += 3 * 60 * 60_000L
+        vm.noteActivity()
+        clockMs += 3 * 60 * 60_000L
+        vm.tickIdle()
+        assertNull(vm.idlePromptMs.value)
+
+        clockMs += 60 * 60_000L
+        vm.tickIdle()
+        assertTrue(vm.idlePromptMs.value != null)
+        vm.keepWatching()
+        assertNull(vm.idlePromptMs.value)
+        clockMs += 5 * 60_000L
+        vm.tickIdle()
+        assertTrue(vm.state.value is PlayerViewModel.State.Playing)
         vm.stop()
         runCurrent()
     }

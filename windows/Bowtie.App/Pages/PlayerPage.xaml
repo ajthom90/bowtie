@@ -156,6 +156,14 @@
             </InfoBar.ActionButton>
         </InfoBar>
 
+        <!-- "Still watching?" (IdleWatch): paused 15 min or 4 h without input. -->
+        <InfoBar x:Name="IdleBar" Grid.Row="1" IsOpen="False" Severity="Warning" IsClosable="False"
+                 Title="Still watching?" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,190">
+            <InfoBar.ActionButton>
+                <Button Content="Keep watching" Click="OnIdleKeepWatchingClick" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+
         <!-- Short notices (jumped to live, skipped ad, etc.). -->
         <InfoBar x:Name="NoticeBar" Grid.Row="1" IsOpen="False" Severity="Informational"
                  VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,16,0,0" IsClosable="True" />

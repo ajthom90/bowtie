@@ -255,6 +255,7 @@ class BowtieClient(
      */
     suspend fun heartbeat(viewerId: String, token: String): SignalReading? = withContext(Dispatchers.IO) {
         var parental: BowtieError.Parental? = null
+        var gone = false
         var signal: SignalReading? = null
         try {
             val path = "/api/v1/sessions/$viewerId/heartbeat?signal=1&token=${java.net.URLEncoder.encode(token, Charsets.UTF_8.name())}"
@@ -266,6 +267,8 @@ class BowtieClient(
                 // Any 2xx is success; every other status is swallowed (best-effort) except parental.
                 val body = response.body?.string().orEmpty()
                 if (response.code == 403) parental = parentalError(body)
+                // 404: the server no longer knows this viewer (reaped, or restarted).
+                if (response.code == 404) gone = true
                 if (response.isSuccessful && body.isNotBlank()) {
                     signal = BowtieJson.decodeFromString<HeartbeatResponse>(body).signal
                 }
@@ -274,6 +277,7 @@ class BowtieClient(
             // swallow
         }
         parental?.let { throw it }
+        if (gone) throw BowtieError.NotFound
         signal
     }
 

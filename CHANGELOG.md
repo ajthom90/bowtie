@@ -52,6 +52,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   position goes to the server when it's reachable again. Downloads also open
   from the Connect and Sign in screens. Signing out removes them, and they
   aren't included in iCloud backups.
+- **"Still watching?" in every app.** Live TV paused for 15 minutes, or
+  playing for 4 hours with no button press, tap or mouse movement, asks
+  "Still watching?". With no answer in 60 seconds, playback stops and the
+  tuner is freed; **Resume** starts it again. Web Multiview asks once for all
+  its tiles. Same rules on web, Roku, Android phone and TV, iPhone, iPad,
+  Apple TV, Mac, Windows and Xbox.
 
 ### Changed
 
@@ -130,6 +136,18 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   recordings now take audio focus, so they no longer play over a phone call
   or another app's music.
 - Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
+- **Live TV recovers by itself.** When a stream stops (network drop, the
+  server restarting, a phone or tab waking from sleep, the server ending the
+  stream), the player now reconnects with a fresh session, up to twice,
+  before showing an error. A minute of good playback earns two more, so a
+  stream that hiccups now and then keeps recovering while a channel that
+  never plays still ends on the error. The web player also retries in place
+  first (reload for network errors, decoder reset for media errors), and a
+  web page coming back from sleep checks its stream straight away.
+- **Error screens no longer hold a tuner.** When playback gives up, the app
+  now ends its server session instead of keeping it alive with heartbeats
+  until someone pressed Try again or Back. Xbox also lets the TV sleep
+  while an error is shown.
 
 ## [0.26.1] — 2026-10-14
 
