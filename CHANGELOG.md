@@ -7,6 +7,19 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Android: live TV stops when you leave the app.** Pressing Home on Fire TV
+  or Android TV, locking the phone, or switching apps without Picture in
+  Picture left the channel playing in the background and kept a tuner busy
+  until Android closed the app. Live TV now stops and frees the tuner, and
+  the same channel starts again when you come back. Picture in Picture on
+  phones keeps playing as before.
+- **Android: Bowtie pauses for calls and other apps' audio.** Live TV and
+  recordings now take audio focus, so they no longer play over a phone call
+  or another app's music.
+- Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
+
 ### Security
 
 - **Changing a password signs out the account's other devices.** Changing
