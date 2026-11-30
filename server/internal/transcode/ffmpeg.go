@@ -63,6 +63,7 @@ const liveAudioFilter = "aresample=async=1:min_hard_comp=0.02:first_pts=0"
 //   - a splice or dropout is closed, in every stream alike, because each
 //     stream sees the same step: no lip-sync drift;
 //   - gaps under 0.5 s (packets lost to noise) are kept as they are.
+//
 // Every live output gets the clamp at the same point: the video graph, the
 // caption decoder's graph (cue times follow the video), AAC and the AC-3
 // re-encode. The expression keeps its state in st()/ld() variables, which
@@ -120,7 +121,21 @@ func BuildArgs(s JobSpec) []string {
 	}
 	args := []string{"-hide_banner", "-loglevel", "warning", "-nostats"}
 
-	args = append(args, inputHWAccel(s.D.Backend)...)
+	l := s.Layout
+	// QSV with in-band captions: mpeg2_qsv drops the A/53 data, so decode
+	// in software. vpp_qsv keeps A/53 from FFmpeg 6.1 (upload for it);
+	// before that, deinterlace and scale in software too. h264_qsv takes
+	// system-memory NV12, so only the upload needs a filter device.
+	graph := graphSpec{backend: s.D.Backend}
+	switch {
+	case s.D.Backend == BackendQSV && l.closedCaptions() && l.VPPKeepsA53:
+		args = append(args, "-init_hw_device", "qsv=hw", "-filter_hw_device", "hw")
+		graph.pre = "format=nv12,hwupload=extra_hw_frames=64,"
+	case s.D.Backend == BackendQSV && l.closedCaptions():
+		graph = graphSpec{backend: BackendSoftware, post: ",format=nv12"}
+	default:
+		args = append(args, inputHWAccel(s.D.Backend)...)
+	}
 	if s.Stdin != nil {
 		// Pipe input from ingest fan-out.
 		args = append(args, liveInputArgs()...)
@@ -132,7 +147,6 @@ func BuildArgs(s JobSpec) []string {
 		args = append(args, "-i", s.InputURL)
 	}
 
-	l := s.Layout
 	if l.Captions {
 		// Same TS again on fd 3, decoded in software only for CEA-608.
 		// Field 1 carries CC1; "auto" can lock onto field 2 (XDS/program info).
@@ -149,11 +163,11 @@ func BuildArgs(s JobSpec) []string {
 	if len(rungs) == 0 {
 		rungs = []Rung{{Height: s.D.Profile.Height, VideoKbps: s.D.Profile.VideoKbps}}
 	}
-	pre := ""
 	if s.Stdin != nil {
-		pre = liveVideoClamp
+		// setpts runs on software and hardware frames alike, so it goes first.
+		graph.pre = liveVideoClamp + "," + graph.pre
 	}
-	args = append(args, "-filter_complex", videoGraph(s.D.Backend, rungs, pre))
+	args = append(args, "-filter_complex", graph.build(rungs))
 	for i := range rungs {
 		args = append(args, "-map", fmt.Sprintf("[v%d]", i))
 	}
@@ -202,7 +216,7 @@ func BuildArgs(s JobSpec) []string {
 		}
 	} else if l.InbandCaptions {
 		switch s.D.VideoEncoder {
-		case "libx264", "h264_nvenc", "hevc_nvenc":
+		case "libx264", "h264_nvenc", "hevc_nvenc", "h264_qsv":
 			// The master declares CC1 in the video: pin the default on.
 			// VAAPI's -sei includes a53_cc by default (FFmpeg 6.0+).
 			args = append(args, "-a53cc", "1")
@@ -304,25 +318,27 @@ func inputHWAccel(b Backend) []string {
 	}
 }
 
-// videoGraph decodes/deinterlaces once and scales each rung; labels [v0]….
-// One rung keeps the single filter chain proven in production. pre, when
-// set, is the first filter on [0:v] (the live timestamp clamp).
-func videoGraph(b Backend, rungs []Rung, pre string) string {
-	deint, scale := filterParts(b)
-	head := "[0:v]"
-	if pre != "" {
-		head += pre + ","
-	}
+// graphSpec is the video filter graph for one backend; pre (filters ending
+// in ",") runs first on [0:v] and post (",filters") after each rung's scaler.
+type graphSpec struct {
+	backend   Backend
+	pre, post string
+}
+
+// build deinterlaces once and scales each rung; labels [v0]….
+// One rung keeps the single filter chain proven in production.
+func (g graphSpec) build(rungs []Rung) string {
+	deint, scale := filterParts(g.backend)
 	if len(rungs) == 1 {
-		return fmt.Sprintf("%s%s[v0]", head, singleChain(b, deint, scale(rungs[0].Height)))
+		return fmt.Sprintf("[0:v]%s%s%s[v0]", g.pre, singleChain(g.backend, deint, scale(rungs[0].Height)), g.post)
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s%s,split=%d", head, deint, len(rungs))
+	fmt.Fprintf(&sb, "[0:v]%s%s,split=%d", g.pre, deint, len(rungs))
 	for i := range rungs {
 		fmt.Fprintf(&sb, "[s%d]", i)
 	}
 	for i, r := range rungs {
-		fmt.Fprintf(&sb, ";[s%d]%s[v%d]", i, scale(r.Height), i)
+		fmt.Fprintf(&sb, ";[s%d]%s%s[v%d]", i, scale(r.Height), g.post, i)
 	}
 	return sb.String()
 }

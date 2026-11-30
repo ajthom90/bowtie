@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,10 +18,35 @@ import (
 	"github.com/ajthom90/bowtie/server/internal/transcode"
 )
 
-// TestInbandCaptionsSoftwareE2E feeds a broadcast-like MPEG-TS with CEA-608
-// captions (A/53 user data in the MPEG-2 video) through the live ladder on
-// pipe:0 and decodes the captions back out of every rung's H.264 segments.
+// TestInbandCaptionsSoftwareE2E is the caption round trip on libx264.
 func TestInbandCaptionsSoftwareE2E(t *testing.T) {
+	runInbandCaptionsE2E(t, transcode.Decision{VideoCodec: "h264", VideoEncoder: "libx264", Backend: transcode.BackendSoftware}, false)
+}
+
+// TestInbandCaptionsQSVE2E runs both QSV caption pipelines (software decode
+// then vpp_qsv on FFmpeg 6.1+, or software filters) on an Intel iGPU.
+// Skipped where h264_qsv can't encode.
+func TestInbandCaptionsQSVE2E(t *testing.T) {
+	ffmpeg := ffmpegBin()
+	caps := transcode.Probe(context.Background(), ffmpeg)
+	if !slices.Contains(caps.Available, transcode.BackendQSV) {
+		t.Skip("no QSV encoder on this host")
+	}
+	d := transcode.Decision{VideoCodec: "h264", VideoEncoder: "h264_qsv", Backend: transcode.BackendQSV}
+	t.Run("software filters", func(t *testing.T) { runInbandCaptionsE2E(t, d, false) })
+	t.Run("vpp_qsv", func(t *testing.T) {
+		if !transcode.VPPKeepsA53(caps.FFmpegVersion) {
+			t.Skipf("vpp_qsv drops A/53 in FFmpeg %s", caps.FFmpegVersion)
+		}
+		runInbandCaptionsE2E(t, d, true)
+	})
+}
+
+// runInbandCaptionsE2E feeds a broadcast-like MPEG-TS with CEA-608 captions
+// (A/53 user data in the MPEG-2 video) through the live ladder on pipe:0 and
+// decodes the captions back out of every rung's H.264 segments.
+func runInbandCaptionsE2E(t *testing.T, d transcode.Decision, vppKeepsA53 bool) {
+	t.Helper()
 	ffmpeg := ffmpegBin()
 	tmp := t.TempDir()
 	input := captionedTS(t, ffmpeg, tmp, "HELLO", 12)
@@ -36,15 +62,17 @@ func TestInbandCaptionsSoftwareE2E(t *testing.T) {
 	spec := transcode.JobSpec{
 		Stdin:  f,
 		OutDir: outDir,
-		D:      transcode.Decision{VideoCodec: "h264", VideoEncoder: "libx264", Backend: transcode.BackendSoftware},
+		D:      d,
 		Layout: transcode.Layout{
-			Rungs: transcode.Ladder(480), AudioKbps: 96, VideoCodec: "h264", InbandCaptions: true,
+			Rungs: transcode.Ladder(480), AudioKbps: 96, VideoCodec: "h264",
+			InbandCaptions: true, VPPKeepsA53: vppKeepsA53,
 		},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	if err := transcode.Command(ctx, ffmpeg, spec).Run(); err != nil {
-		t.Fatalf("ffmpeg: %v", err)
+	cmd := transcode.Command(ctx, ffmpeg, spec)
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("ffmpeg %q: %v", cmd.Args, err)
 	}
 	for _, rung := range []string{"v480", "v360"} {
 		segs, err := filepath.Glob(filepath.Join(outDir, rung+"_*.ts"))

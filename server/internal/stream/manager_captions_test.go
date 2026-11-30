@@ -86,3 +86,42 @@ func TestFallbackKeepsInbandCaptions(t *testing.T) {
 		t.Fatalf("fallback dropped in-band captions: %+v", specs[1].Layout)
 	}
 }
+
+func qsvCaps(version string) transcode.Capabilities {
+	return transcode.Capabilities{
+		Available:     []transcode.Backend{transcode.BackendQSV},
+		HEVC:          map[transcode.Backend]bool{},
+		FFmpegVersion: version,
+	}
+}
+
+func TestInbandCaptionsOnQSV(t *testing.T) {
+	for version, vpp := range map[string]bool{"5.1.6-0+deb12u1": false, "7.1.1-1+b1": true} {
+		m, _, runner, chID := inbandManager(t, true)
+		m.caps = qsvCaps(version)
+		if _, err := m.Start(context.Background(), viewer("a", ""), chID, clientCaps("")); err != nil {
+			t.Fatal(err)
+		}
+		spec := runner.LastSpec()
+		if spec.D.VideoEncoder != "h264_qsv" || !spec.Layout.InbandCaptions || spec.Layout.VPPKeepsA53 != vpp {
+			t.Fatalf("FFmpeg %s: want h264_qsv with in-band captions, VPPKeepsA53=%v: %s %+v", version, vpp, spec.D.VideoEncoder, spec.Layout)
+		}
+	}
+}
+
+func TestQSVFallbackDropsInbandCaptions(t *testing.T) {
+	m, _, runner, chID := inbandManager(t, true)
+	m.caps = qsvCaps("7.1.1-1+b1")
+	runner.onStart = func(spec transcode.JobSpec) {
+		if !spec.Layout.IsSafe() {
+			runner.failNext = true
+		}
+	}
+	if _, err := m.Start(context.Background(), viewer("a", ""), chID, clientCaps("")); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	specs := runner.Specs()
+	if len(specs) != 2 || !specs[0].Layout.InbandCaptions || specs[1].Layout.InbandCaptions {
+		t.Fatalf("want captions, then the all-hardware fallback without them; got %d specs", len(specs))
+	}
+}

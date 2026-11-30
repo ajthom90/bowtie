@@ -65,8 +65,14 @@ type Layout struct {
 	// them from the video. Only set when the decision's pipeline keeps A/53
 	// data (see KeepsA53); ignored when Captions is set.
 	InbandCaptions bool
-	AC3Copy        bool
-	VideoCodec     string // "h264" or "hevc"
+	// VPPKeepsA53 (VPPKeepsA53 for the FFmpeg version) picks how a QSV
+	// session with InbandCaptions reaches h264_qsv: mpeg2_qsv drops A/53,
+	// so the video is decoded in software either way, then uploaded for
+	// vpp_qsv when it keeps A/53 (FFmpeg 6.1+), or deinterlaced and scaled
+	// in software when it doesn't. Ignored for other backends.
+	VPPKeepsA53 bool
+	AC3Copy     bool
+	VideoCodec  string // "h264" or "hevc"
 }
 
 // closedCaptions reports whether the master declares in-band CEA-608.
@@ -160,7 +166,8 @@ func (l Layout) Renditions() []string {
 // Safe is the fallback: top rung, first audio as AAC, no AC-3, no WebVTT
 // captions. In-band captions stay: they add no input or output to fail.
 func (l Layout) Safe() Layout {
-	s := Layout{Rungs: l.rungs()[:1], AudioKbps: l.AudioKbps, VideoCodec: l.VideoCodec, InbandCaptions: l.InbandCaptions}
+	s := Layout{Rungs: l.rungs()[:1], AudioKbps: l.AudioKbps, VideoCodec: l.VideoCodec,
+		InbandCaptions: l.InbandCaptions, VPPKeepsA53: l.VPPKeepsA53}
 	if len(l.Audio) > 0 {
 		s.Audio = []AudioTrack{{Lang: l.Audio[0].Lang}}
 	}
