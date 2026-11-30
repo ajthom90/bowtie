@@ -5,6 +5,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -316,7 +317,7 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-hide_banner", "-loglevel", "warning", "-nostats",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]"+clampV+",yadif=0:-1:0,scale=-2:480[v0]",
+				"-filter_complex", "[0:v]" + clampV + ",yadif=0:-1:0,scale=-2:480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "libx264", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
@@ -346,7 +347,7 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-hide_banner", "-loglevel", "warning", "-nostats",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]"+clampV+",yadif=0:-1:0,scale=-2:480[v0]",
+				"-filter_complex", "[0:v]" + clampV + ",yadif=0:-1:0,scale=-2:480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_videotoolbox", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
@@ -377,7 +378,7 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-init_hw_device", "qsv=hw", "-hwaccel", "qsv", "-hwaccel_output_format", "qsv", "-c:v", "mpeg2_qsv",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]"+clampV+",vpp_qsv=deinterlace=2:w=trunc(iw*480/ih/2)*2:h=480[v0]",
+				"-filter_complex", "[0:v]" + clampV + ",vpp_qsv=deinterlace=2:w=trunc(iw*480/ih/2)*2:h=480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_qsv", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
@@ -408,7 +409,7 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-init_hw_device", "vaapi=va:/dev/dri/renderD128", "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]"+clampV+",deinterlace_vaapi=rate=frame,scale_vaapi=w=-2:h=720[v0]",
+				"-filter_complex", "[0:v]" + clampV + ",deinterlace_vaapi=rate=frame,scale_vaapi=w=-2:h=720[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_vaapi", "-profile:v", "high",
 				"-b:v:0", "2500k", "-maxrate:v:0", "3000k", "-bufsize:v:0", "5000k",
@@ -438,7 +439,7 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-hwaccel", "cuda", "-hwaccel_output_format", "cuda",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]"+clampV+",yadif_cuda=0:-1:0,scale_cuda=-2:480[v0]",
+				"-filter_complex", "[0:v]" + clampV + ",yadif_cuda=0:-1:0,scale_cuda=-2:480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_nvenc", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
@@ -919,6 +920,70 @@ func TestBuildArgsInbandCaptions(t *testing.T) {
 		}
 		if has := flagValue(got, "-a53cc"); (has == "1") != c.a53 || has == "0" {
 			t.Fatalf("%s: -a53cc=%q want pinned=%v", c.encoder, has, c.a53)
+		}
+	}
+}
+
+// QSV with in-band captions decodes in software (mpeg2_qsv drops A/53) and,
+// on FFmpeg 6.1+, uploads for vpp_qsv, which keeps A/53 there.
+func TestBuildArgsQSVInbandCaptionsUpload(t *testing.T) {
+	s := transcode.JobSpec{Stdin: nonNilStdin(), OutDir: "/tmp/out",
+		D: transcode.Decision{VideoCodec: "h264", VideoEncoder: "h264_qsv", Backend: transcode.BackendQSV},
+		Layout: transcode.Layout{Rungs: transcode.Ladder(720), VideoCodec: "h264",
+			InbandCaptions: true, VPPKeepsA53: true}}
+	got := transcode.BuildArgs(s)
+	mustContainSeq(t, got, "-nostats", "-init_hw_device", "qsv=hw", "-filter_hw_device", "hw", "-thread_queue_size")
+	for _, a := range []string{"-hwaccel", "mpeg2_qsv"} {
+		if slices.Contains(got, a) {
+			t.Fatalf("captions need software decode; found %q in %q", a, got)
+		}
+	}
+	mustContainSeq(t, got, "-filter_complex",
+		"[0:v]"+clampV+",format=nv12,hwupload=extra_hw_frames=64,vpp_qsv=deinterlace=2,split=3[s0][s1][s2];"+
+			"[s0]vpp_qsv=w=trunc(iw*720/ih/2)*2:h=720[v0];"+
+			"[s1]vpp_qsv=w=trunc(iw*480/ih/2)*2:h=480[v1];"+
+			"[s2]vpp_qsv=w=trunc(iw*360/ih/2)*2:h=360[v2]")
+	mustContainSeq(t, got, "-c:v", "h264_qsv")
+	mustContainSeq(t, got, "-forced_idr", "1")
+	mustContainSeq(t, got, "-a53cc", "1")
+
+	s.Layout.Rungs = transcode.Ladder(480)[:1]
+	mustContainSeq(t, transcode.BuildArgs(s), "-filter_complex",
+		"[0:v]"+clampV+",format=nv12,hwupload=extra_hw_frames=64,vpp_qsv=deinterlace=2:w=trunc(iw*480/ih/2)*2:h=480[v0]")
+}
+
+// Before FFmpeg 6.1, vpp_qsv drops A/53 too: filter in software and hand
+// h264_qsv system-memory NV12.
+func TestBuildArgsQSVInbandCaptionsSoftwareFilters(t *testing.T) {
+	s := transcode.JobSpec{Stdin: nonNilStdin(), OutDir: "/tmp/out",
+		D:      transcode.Decision{VideoCodec: "h264", VideoEncoder: "h264_qsv", Backend: transcode.BackendQSV},
+		Layout: transcode.Layout{Rungs: transcode.Ladder(480), VideoCodec: "h264", InbandCaptions: true}}
+	got := transcode.BuildArgs(s)
+	for _, a := range []string{"-init_hw_device", "-hwaccel", "mpeg2_qsv", "-filter_hw_device"} {
+		if slices.Contains(got, a) {
+			t.Fatalf("found %q in %q", a, got)
+		}
+	}
+	mustContainSeq(t, got, "-filter_complex",
+		"[0:v]"+clampV+",yadif=0:-1:0,split=2[s0][s1];"+
+			"[s0]scale=-2:480,format=nv12[v0];"+
+			"[s1]scale=-2:360,format=nv12[v1]")
+	mustContainSeq(t, got, "-c:v", "h264_qsv")
+	mustContainSeq(t, got, "-a53cc", "1")
+}
+
+// Without in-band captions (or with the WebVTT tap) QSV stays all-hardware.
+func TestBuildArgsQSVWithoutInbandCaptionsStaysHardware(t *testing.T) {
+	for _, l := range []transcode.Layout{
+		{Rungs: transcode.Ladder(480), VideoCodec: "h264", VPPKeepsA53: true},
+		{Rungs: transcode.Ladder(480), VideoCodec: "h264", InbandCaptions: true, Captions: true, VPPKeepsA53: true},
+	} {
+		got := transcode.BuildArgs(transcode.JobSpec{Stdin: nonNilStdin(), OutDir: "/tmp/out",
+			D:      transcode.Decision{VideoCodec: "h264", VideoEncoder: "h264_qsv", Backend: transcode.BackendQSV},
+			Layout: l})
+		mustContainSeq(t, got, "-hwaccel", "qsv", "-hwaccel_output_format", "qsv", "-c:v", "mpeg2_qsv")
+		if strings.Contains(strings.Join(got, " "), "hwupload") || containsAdjacent(got, "-a53cc", "1") {
+			t.Fatalf("layout %+v changed the hardware path: %q", l, got)
 		}
 	}
 }

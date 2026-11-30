@@ -1118,9 +1118,10 @@ func (m *Manager) adaptiveForStart(d transcode.Decision) (bool, error) {
 // WebVTT captions are on only when LiveCaptions is set and NoCaptions is not
 // (off with the BOWTIE_MULTITRACK kill switch or in the fallback, which
 // pass tracks=false). Otherwise the broadcast's CEA-608 rides in the video
-// (InbandCaptions) whenever the encoder keeps it, fallback included; only
-// the kill switch leaves it out of the master (the encoder's default still
-// keeps the A/53 data in the video, as before captions were declared).
+// (InbandCaptions) whenever the encoder keeps it, fallback included except
+// on QSV (where captions change the decode path); only the kill switch
+// leaves it out of the master (the encoder's default still keeps the A/53
+// data in the video, as before captions were declared).
 func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tracks bool) transcode.Layout {
 	info, ok := m.ingest.ProgramInfo(channelID, m.trackProbe)
 	src := info.SourceHeight
@@ -1139,7 +1140,13 @@ func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tra
 		l.Audio = info.Audio
 	}
 	l.InbandCaptions = m.multitrack && transcode.KeepsA53(d, m.caps.FFmpegVersion)
+	l.VPPKeepsA53 = transcode.VPPKeepsA53(m.caps.FFmpegVersion)
 	if !tracks {
+		if d.Backend == transcode.BackendQSV {
+			// QSV captions decode in software; the fallback goes back to
+			// the all-hardware pipeline in case that is what failed.
+			l.InbandCaptions = false
+		}
 		if len(l.Audio) > 0 {
 			l.Audio = []transcode.AudioTrack{{Lang: l.Audio[0].Lang}}
 		}
