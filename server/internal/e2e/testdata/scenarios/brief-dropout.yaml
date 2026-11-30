@@ -4,8 +4,6 @@ timeline:
   # 4 s without packets, under the ingest's 8 s idle timeout.
   - {at: 10s, fault: stall, for: 4s}
 expect:
-  xfail: "the hole is filled with duplicated frames instead of skipped (fixed in Task 6)"
-  xfailOn: "timeline excess"
   minSegmentsAfterFault: 3
   maxTailGapSeconds: 12
   noFetchErrors: true
@@ -14,5 +12,4 @@ expect:
   maxFfmpegRestarts: 0
   maxTimelineExcessSeconds: -2
   minTimelineExcessSeconds: -7
-  # maxAudioHoleMs: 50 returns in Task 6: before the fix the audio has a
-  # hole as long as the stall (part of the known gap).
+  maxAudioHoleMs: 50

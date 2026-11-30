@@ -72,8 +72,9 @@ type ManagerDeps struct {
 	// Ingest is required for process-scoped device fan-out (one dial per channel).
 	// Production and tests always set it (A4). Start fails if nil.
 	Ingest *IngestManager
-	// Multitrack adds the caption tap, every broadcast audio track and the
-	// AC-3 (5.1) copy. Off: video + first audio as AAC.
+	// Multitrack adds in-band captions (or the caption tap with
+	// LiveCaptions), every broadcast audio track and the AC-3 (5.1) copy.
+	// Off: video + first audio as AAC.
 	Multitrack bool
 	// TrackProbeTimeout bounds the wait for the channel's PMT; 0 → 3s.
 	TrackProbeTimeout time.Duration
@@ -83,7 +84,8 @@ type ManagerDeps struct {
 	// ForceAdaptive (tests) makes every start use the ladder, whatever the
 	// settings and the encoder say: the e2e production layout ladders libx264.
 	ForceAdaptive bool
-	// LiveCaptions turns the live WebVTT rendition on. Off in production:
+	// LiveCaptions turns the live WebVTT rendition on, in place of the
+	// in-band CEA-608 captions production uses. Off in production:
 	// FFmpeg serves the output with the lowest timestamp, and the WebVTT
 	// stream only advances on a cue, so during a caption gap it reads only
 	// the fd 3 caption input and video output freezes. Tests set it to
@@ -1113,9 +1115,12 @@ func (m *Manager) adaptiveForStart(d transcode.Decision) (bool, error) {
 // layoutFor builds the session's output once the video sub is attached. The
 // rungs always follow the broadcast (ladder ≤ source, or one rung capped at
 // the source height); tracks adds every audio track and the AC-3 copies.
-// Captions are on only when LiveCaptions is set and NoCaptions is not
+// WebVTT captions are on only when LiveCaptions is set and NoCaptions is not
 // (off with the BOWTIE_MULTITRACK kill switch or in the fallback, which
-// pass tracks=false).
+// pass tracks=false). Otherwise the broadcast's CEA-608 rides in the video
+// (InbandCaptions) whenever the encoder keeps it, fallback included; only
+// the kill switch leaves it out of the master (the encoder's default still
+// keeps the A/53 data in the video, as before captions were declared).
 func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tracks bool) transcode.Layout {
 	info, ok := m.ingest.ProgramInfo(channelID, m.trackProbe)
 	src := info.SourceHeight
@@ -1133,6 +1138,7 @@ func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tra
 	if ok && len(info.Audio) > 0 {
 		l.Audio = info.Audio
 	}
+	l.InbandCaptions = m.multitrack && transcode.KeepsA53(d, m.caps.FFmpegVersion)
 	if !tracks {
 		if len(l.Audio) > 0 {
 			l.Audio = []transcode.AudioTrack{{Lang: l.Audio[0].Lang}}
@@ -1140,6 +1146,9 @@ func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tra
 		return l
 	}
 	l.Captions = m.liveCaptions && !m.noCaptions
+	if l.Captions {
+		l.InbandCaptions = false
+	}
 	l.AC3Copy = true
 	return l
 }

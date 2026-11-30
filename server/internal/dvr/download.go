@@ -165,7 +165,7 @@ func (s *Service) runDownload(ctx context.Context, j *downloadJob, r store.Recor
 			return
 		}
 		log.Printf("dvr: prepare download of recording %d: %v", r.ID, err)
-		j.err = errors.New("Preparing the download failed. Try again.") //nolint:staticcheck // shown to the viewer as written
+		j.err = errors.New("Preparing the download failed. Try again.") //nolint:staticcheck // shown to the viewer as is
 	}
 }
 

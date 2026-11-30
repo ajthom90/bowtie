@@ -18,6 +18,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   login accepts an optional `deviceName`.
 - **Change password in the web app** (Account → Change password), with an
   8-character minimum and a confirmation field. This browser stays signed in.
+- **Live captions are back.** The broadcast's closed captions (CC1) now stay
+  in the video and every player shows them from there: the CC button on the
+  web, the subtitles menu on iPhone, iPad, Apple TV and Mac, the captions
+  button on Android and Windows, and the Roku's own caption setting. There's
+  no separate caption stream any more, so a gap between captions can't hold
+  up the picture, the problem that turned them off in 0.24.0. They need a
+  software, NVENC or VAAPI (FFmpeg 6 or newer) encoder; Quick Sync and
+  VideoToolbox servers don't show captions yet. With `BOWTIE_MULTITRACK=off`
+  the server no longer announces them to players.
 - **Download recordings to watch offline (web, and the server side for the
   apps).** Recordings has a **Download** button on every recording you can
   play: the server prepares one MP4 (the recording's own video and stereo
@@ -26,6 +35,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   apps will use the same `POST /api/v1/recordings/{id}/download` endpoint.
   Prepared copies are deleted after 3 days unused, and first when disk is
   low. Design: `docs/superpowers/specs/2026-11-30-offline-downloads-design.md`.
+- **Android phones and tablets: download recordings and watch them
+  offline.** Recorded recordings have a **Download** button; the download
+  runs in the background with a notification (Wi-Fi only unless you turn on
+  **Download over mobile data** in Settings) and resumes after a dropped
+  connection. **Downloads** in Recordings lists them with progress; they play
+  from the file with skip-ad markers, and your position is sent to the server
+  when it's reachable again. Downloads also open from the Connect and Sign in
+  screens and from "Can't reach your server", so they play away from home. Signing out or
+  changing server removes them.
 
 ### Security
 
@@ -61,6 +79,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Live TV: no more frozen picture after a bad timestamp or a short
+  dropout.** A single corrupt timestamp in a weak broadcast used to freeze
+  the picture for as long as the timestamp was off (up to several seconds)
+  and push live further behind; ad-break timestamp jumps and short signal
+  dropouts did the same on a smaller scale. Bowtie now closes these jumps on
+  every video and audio track alike, so the picture keeps moving, the audio
+  stays in sync, and a dropout is skipped instead of replayed as a still
+  frame.
 - **"All tuners in use" while no one is watching.** After you left or
   changed a channel, its tuner stayed held for about a minute, so flipping
   through channels or a recording starting just then could fail with "all

@@ -51,15 +51,26 @@ type AudioTrack struct {
 }
 
 // Layout is a session's HLS output: video-only rungs (highest first), one AAC
-// rendition per audio track, optional AC-3 copies, optional WebVTT captions.
+// rendition per audio track, optional AC-3 copies, optional captions.
 type Layout struct {
-	Rungs      []Rung
-	Audio      []AudioTrack
-	AudioKbps  int
-	Captions   bool
-	AC3Copy    bool
-	VideoCodec string // "h264" or "hevc"
+	Rungs     []Rung
+	Audio     []AudioTrack
+	AudioKbps int
+	// Captions is the live WebVTT rendition fed from a second input on fd 3.
+	// Off in production (a caption gap stalls the video); tests opt in.
+	Captions bool
+	// InbandCaptions declares the broadcast's CEA-608 captions, which the
+	// encoder keeps in every rung's video (A/53 SEI), as the master's
+	// CLOSED-CAPTIONS group (CC1). No extra input or output: players decode
+	// them from the video. Only set when the decision's pipeline keeps A/53
+	// data (see KeepsA53); ignored when Captions is set.
+	InbandCaptions bool
+	AC3Copy        bool
+	VideoCodec     string // "h264" or "hevc"
 }
+
+// closedCaptions reports whether the master declares in-band CEA-608.
+func (l Layout) closedCaptions() bool { return l.InbandCaptions && !l.Captions }
 
 func (l Layout) rungs() []Rung {
 	if len(l.Rungs) == 0 {
@@ -146,9 +157,10 @@ func (l Layout) Renditions() []string {
 	return out
 }
 
-// Safe is the fallback: top rung, first audio as AAC, no AC-3, no captions.
+// Safe is the fallback: top rung, first audio as AAC, no AC-3, no WebVTT
+// captions. In-band captions stay: they add no input or output to fail.
 func (l Layout) Safe() Layout {
-	s := Layout{Rungs: l.rungs()[:1], AudioKbps: l.AudioKbps, VideoCodec: l.VideoCodec}
+	s := Layout{Rungs: l.rungs()[:1], AudioKbps: l.AudioKbps, VideoCodec: l.VideoCodec, InbandCaptions: l.InbandCaptions}
 	if len(l.Audio) > 0 {
 		s.Audio = []AudioTrack{{Lang: l.Audio[0].Lang}}
 	}
@@ -276,6 +288,10 @@ func MasterPlaylistAvailable(l Layout, ceiling int, query string, captionsReady 
 	aac, ac3 := l.AACTracks(), l.AC3Tracks()
 	hasAAC := writeGroup("aac", strconv.Itoa(aacGroupChannels), "aac", aac)
 	hasAC3 := writeGroup("ac3", strconv.Itoa(ac3GroupChannels), "ac3", ac3)
+	closedCaptions := !captionsReady && l.closedCaptions()
+	if closedCaptions {
+		b.WriteString(`#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="English CC",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,INSTREAM-ID="CC1"` + "\n")
+	}
 	if captionsReady {
 		fmt.Fprintf(&b, `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English CC",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI="%s%s"`+"\n", l.CaptionPlaylist(), query)
 	}
@@ -291,6 +307,9 @@ func MasterPlaylistAvailable(l Layout, ceiling int, query string, captionsReady 
 				bw, (r.Height*16/9+1)/2*2, r.Height, l.videoCodecs(), audioCodec, group)
 			if captionsReady {
 				b.WriteString(`,SUBTITLES="subs"`)
+			}
+			if closedCaptions {
+				b.WriteString(`,CLOSED-CAPTIONS="cc"`)
 			}
 			fmt.Fprintf(&b, "\n%s.m3u8%s\n", rungName(r), query)
 		}
