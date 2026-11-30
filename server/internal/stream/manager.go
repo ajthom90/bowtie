@@ -1168,11 +1168,18 @@ func (m *Manager) RetimePlaylist(viewerID, playlist string, raw []byte) ([]byte,
 	return tl.Retime(playlist, raw), true
 }
 
-// ViewerOwner is the viewer's user ID; false when the viewer has no live
-// session. Callers authorize on it before asking for anything else.
+// ViewerOwner is the user ID of the account that started the viewer; false
+// when no such viewer exists. It does not require a live session, so a
+// viewer whose session is ending still has an owner (stop and heartbeat
+// authorize on it). Callers authorize on it before asking for anything else.
 func (m *Manager) ViewerOwner(viewerID string) (int64, bool) {
-	_, _, owner, ok := m.timelineOf(viewerID)
-	return owner, ok
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.viewers[viewerID]
+	if !ok {
+		return 0, false
+	}
+	return v.UserID, true
 }
 
 // TimelineOf is the observer's snapshot of the viewer's window (top
