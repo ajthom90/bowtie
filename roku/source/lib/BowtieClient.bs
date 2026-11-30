@@ -477,7 +477,8 @@ namespace bowtie.client
         }
     end function
 
-    ' POST /recordings/{id}/play → absolute playlistUrl (the server sends a path).
+    ' POST /recordings/{id}/play → absolute playlistUrl (the server sends a path),
+    ' and bifUrl (trick-play thumbnails) when the server has them, else "".
     function parseRecordingPlay(body as string, baseUrl as string) as object
         parsed = ParseJson(body)
         if parsed = invalid or Type(parsed) <> "roAssociativeArray"
@@ -489,12 +490,17 @@ namespace bowtie.client
         if positionSec = invalid then positionSec = 0
         durationSec = parsed.durationSec
         if durationSec = invalid then durationSec = 0
+        bifUrl = ""
+        if parsed.bifUrl <> invalid and Type(parsed.bifUrl) <> "roInvalid" and parsed.bifUrl <> ""
+            bifUrl = bowtie.client.resolveUrl(parsed.bifUrl, baseUrl)
+        end if
         return {
             ok: true
             data: {
                 "playlistUrl": bowtie.client.resolveUrl(playlistUrl, baseUrl)
                 "positionSec": positionSec
                 "durationSec": durationSec
+                "bifUrl": bifUrl
             }
         }
     end function

@@ -96,6 +96,9 @@ type Deps struct {
 	Notifier notify.Notifier
 	// Remuxer prepares offline-download copies (nil = downloads off).
 	Remuxer Remuxer
+	// Thumbnailer makes trick-play thumbnails (BIF) for ready recordings
+	// (nil = off).
+	Thumbnailer Thumbnailer
 }
 
 // Warning accompanies a successful Schedule.
@@ -152,6 +155,12 @@ type Service struct {
 	// (guarded by mu); downloadSem lets one remux run at a time.
 	downloads   map[int64]*downloadJob
 	downloadSem chan struct{}
+	// Trick-play thumbnails (guarded by mu): queued ids, failed ids (not
+	// retried until restart) and running jobs (Delete stops them).
+	thumbQueue  chan int64
+	thumbQueued map[int64]bool
+	thumbFailed map[int64]bool
+	thumbing    map[int64]context.CancelFunc
 	lastSweep   time.Time
 	// yieldedFor: when end padding last gave way for each waiting recording
 	// (guarded by tickMu, like lastSweep).
@@ -208,6 +217,10 @@ func New(deps Deps) *Service {
 		yieldedFor:  map[int64]time.Time{},
 		downloads:   map[int64]*downloadJob{},
 		downloadSem: make(chan struct{}, 1),
+		thumbQueue:  make(chan int64, 64),
+		thumbQueued: map[int64]bool{},
+		thumbFailed: map[int64]bool{},
+		thumbing:    map[int64]context.CancelFunc{},
 		ctx:         ctx,
 		cancel:      cancel,
 	}
@@ -217,6 +230,10 @@ func New(deps Deps) *Service {
 		s.wg.Add(1)
 		go s.detectWorker()
 		s.pokeDetect() // recordings made before detection was available
+	}
+	if deps.Thumbnailer != nil {
+		s.wg.Add(1)
+		go s.thumbWorker()
 	}
 	return s
 }
@@ -543,6 +560,9 @@ func (s *Service) delete(id int64, allowSkip bool) error {
 	}
 	if stopDetect := s.detecting[id]; stopDetect != nil {
 		stopDetect()
+	}
+	if stopThumbs := s.thumbing[id]; stopThumbs != nil {
+		stopThumbs()
 	}
 	s.cancelDownload(id)
 	s.mu.Unlock()
@@ -935,6 +955,7 @@ func (s *Service) convert(id int64) {
 	}
 	s.notifyReady(r)
 	s.pokeDetect()
+	s.EnsureThumbnails(id)
 	s.pruneRule(r.RuleID)
 }
 

@@ -20,7 +20,7 @@ import (
 )
 
 // vodFileRe allows only the files a recording's HLS VOD contains.
-var vodFileRe = regexp.MustCompile(`^(index|v\d{3,4}|aac\d)(\.m3u8|_\d{5}\.ts)$`)
+var vodFileRe = regexp.MustCompile(`^((index|v\d{3,4}|aac\d)(\.m3u8|_\d{5}\.ts)|thumbs\.bif)$`)
 
 type recordingJSON struct {
 	ID            int64     `json:"id"`
@@ -422,11 +422,19 @@ func (s *Server) handlePlayRecording(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := stream.SignStreamToken(s.deps.StreamTokenSecret, recTokenSubject(id), time.Now().UTC().Add(streamTokenTTL))
 	pos, _ := s.deps.Store.RecordingPosition(id, claims.UserID)
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"playlistUrl": fmt.Sprintf("/api/v1/recordings/%d/hls/%s?token=%s", id, dvr.MasterName, tok),
 		"positionSec": pos,
 		"durationSec": rec.DurationSec,
-	})
+	}
+	// Trick-play thumbnails (Roku BIF) once they exist; the first play of an
+	// older recording asks for them, so a later play has them.
+	if dvr.HasThumbs(rec) {
+		body["bifUrl"] = fmt.Sprintf("/api/v1/recordings/%d/hls/%s?token=%s", id, dvr.ThumbsName, tok)
+	} else if s.deps.DVR != nil {
+		s.deps.DVR.EnsureThumbnails(id)
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // handleRecordingPosition serves PUT /api/v1/recordings/{id}/position.
@@ -491,6 +499,12 @@ func (s *Server) handleRecordingFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(dvr.PlaylistDir(rec), name)
+	if name == dvr.ThumbsName {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		http.ServeFile(w, r, path)
+		return
+	}
 	if strings.HasSuffix(name, ".ts") {
 		w.Header().Set("Content-Type", "video/mp2t")
 		w.Header().Set("Cache-Control", "private, max-age=86400")

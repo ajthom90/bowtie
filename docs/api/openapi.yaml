@@ -977,6 +977,13 @@ paths:
                     type: integer
                   durationSec:
                     type: integer
+                  bifUrl:
+                    type: string
+                    description: >-
+                      Trick-play thumbnails as a Roku BIF file (320x180 JPEG
+                      every 10 s), token-signed like playlistUrl. Present once
+                      the server has made them; the first play of a recording
+                      without them starts making them in the background.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':

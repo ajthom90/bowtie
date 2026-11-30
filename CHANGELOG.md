@@ -9,6 +9,13 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Preview pictures when seeking in Roku recordings.** The server makes a
+  small picture every 10 seconds of each recording (a Roku BIF file, with
+  FFmpeg, after conversion, or on the first play of an older recording),
+  and the Roku shows them above the progress bar while you rewind or fast
+  forward. `POST /api/v1/recordings/{id}/play` adds `bifUrl` once they
+  exist. Needed for Roku Streaming Store certification.
+
 - **Signed-in devices in the web app.** Account now lists every phone,
   computer and TV signed in to your account (name, browser or app, address,
   last activity), with Sign out for each, "Sign out other devices" and

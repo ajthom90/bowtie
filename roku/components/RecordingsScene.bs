@@ -443,9 +443,9 @@ sub onDialogButton()
         m.pendingPlayback = invalid
         if pb = invalid then return
         if idx = 0
-            startPlayback(pb.rec, pb.url, pb.positionSec)
+            startPlayback(pb.rec, pb.url, pb.positionSec, pb.bifUrl)
         else if idx = 1
-            startPlayback(pb.rec, pb.url, 0)
+            startPlayback(pb.rec, pb.url, 0, pb.bifUrl)
         end if
     end if
     resumeDialogDone()
@@ -522,23 +522,30 @@ sub handlePlayResponse(resp as object)
     if durationSec = invalid or durationSec <= 0 then durationSec = r.durationSec
     if m.resumeMode = true
         ' Continue watching: straight to the saved position, no question.
-        startPlayback(r, url, bowtie.continueWatching.startPosition(data.positionSec, r.positionSec, durationSec))
+        startPlayback(r, url, bowtie.continueWatching.startPosition(data.positionSec, r.positionSec, durationSec), data.bifUrl)
         return
     end if
     decision = bowtie.recordings.resumeDecision(data.positionSec, durationSec)
     if decision.kind = "ask"
-        m.pendingPlayback = { rec: r, url: url, positionSec: decision.positionSec }
+        m.pendingPlayback = { rec: r, url: url, positionSec: decision.positionSec, bifUrl: data.bifUrl }
         label = "Resume from " + bowtie.recordings.formatClock(decision.positionSec)
         showDialog("resume", bowtie.recordings.titleLine(r), [], [label, "Start over"])
         return
     end if
-    startPlayback(r, url, 0)
+    startPlayback(r, url, 0, data.bifUrl)
 end sub
 
-sub startPlayback(r as object, url as string, startSec as integer)
+' bifUrl: trick-play thumbnails (Roku BIF) from the play reply; "" or
+' invalid when the server has none yet (seeking works without them).
+sub startPlayback(r as object, url as string, startSec as integer, bifUrl as dynamic)
     content = CreateObject("roSGNode", "ContentNode")
     content.url = url
     content.streamFormat = "hls"
+    if bifUrl <> invalid and bifUrl <> ""
+        content.SDBifUrl = bifUrl
+        content.HDBifUrl = bifUrl
+        content.FHDBifUrl = bifUrl
+    end if
     content.title = bowtie.recordings.titleLine(r)
     if startSec > 0 then content.PlayStart = startSec
     m.playing = r

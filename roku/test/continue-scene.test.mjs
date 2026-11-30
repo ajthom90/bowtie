@@ -177,7 +177,7 @@ test('Recordings in resume mode skips the list and the Resume question', () => {
     const resume = play.indexOf('if m.resumeMode = true');
     assert.ok(resume >= 0);
     assert.ok(resume < play.indexOf('showDialog("resume"'), 'resume mode must bypass the Resume dialog');
-    assert.match(play.slice(resume), /startPlayback\(r, url, bowtie\.continueWatching\.startPosition\(data\.positionSec, r\.positionSec, durationSec\)\)/);
+    assert.match(play.slice(resume), /startPlayback\(r, url, bowtie\.continueWatching\.startPosition\(data\.positionSec, r\.positionSec, durationSec\), data\.bifUrl\)/);
     // A focused tab's OK would load a tab under the pending play.
     assert.match(body(recs, 'sub onTabSelected('), /if m\.resumeMode = true then return/);
     const keys = body(recs, 'function onKeyEvent(');
