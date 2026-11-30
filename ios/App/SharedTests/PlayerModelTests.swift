@@ -100,7 +100,8 @@ final class PlayerModelTests: XCTestCase {
         XCTAssertEqual(model.startingText, "Starting…")
 
         slowClock.advance(by: .milliseconds(200))
-        for _ in 0..<20 { await Task.yield() }
+        // The timer resumes on another thread: wait in real time, not by yields.
+        await waitUntil { model.isSlowStart }
         XCTAssertTrue(model.isSlowStart)
         XCTAssertEqual(
             model.startingText,
@@ -114,7 +115,8 @@ final class PlayerModelTests: XCTestCase {
         await advance(slowClock, by: .milliseconds(4_900))
         XCTAssertFalse(model.isSlowStart)
         slowClock.advance(by: .milliseconds(200))
-        for _ in 0..<20 { await Task.yield() }
+        // The timer resumes on another thread: wait in real time, not by yields.
+        await waitUntil { model.isSlowStart }
         XCTAssertTrue(model.isSlowStart)
 
         await model.stop()
