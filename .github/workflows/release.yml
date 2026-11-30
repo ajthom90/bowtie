@@ -291,7 +291,7 @@ jobs:
   windows-build:
     uses: ./.github/workflows/windows.yml
     with:
-      require-signing: true
+      require-store: true
     secrets: inherit
 
   windows:
@@ -308,5 +308,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -l windows-dist
-          # Store uploads remain workflow artifacts for manual Partner Center submission.
-          gh release upload "$GITHUB_REF_NAME" windows-dist/*.msixbundle windows-dist/*.cer windows-dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          # Windows ships through the Microsoft Store, which signs the packages:
+          # the unsigned .msixupload is a workflow artifact (bowtie-windows-store)
+          # for Partner Center. The per-build self-signed .msixbundle and .cer
+          # are not published, so nobody is asked to trust a one-off certificate.
+          gh release upload "$GITHUB_REF_NAME" windows-dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"

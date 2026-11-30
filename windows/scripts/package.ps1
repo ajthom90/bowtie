@@ -14,8 +14,7 @@
   made for this build. Either way the public certificate is written next to
   the bundle as a .cer so people can trust it before installing (see
   windows/README.md). The manifest's Publisher is set to the certificate's
-  subject, which MSIX requires. With -RequireSigning (tagged releases), a
-  missing certificate is an error instead of a self-signed fallback.
+  subject, which MSIX requires.
 
   When all three Store identity parameters (or WINDOWS_STORE_* environment
   variables) are set, also builds an unsigned .msixupload for Partner Center.
@@ -27,16 +26,17 @@
 .PARAMETER Label
   Text used in file names (defaults to the version).
 
-.PARAMETER RequireSigning
-  Fail instead of making a self-signed certificate when no PFX is given.
-  Release builds pass this so a missing secret can't ship a one-off cert.
+.PARAMETER RequireStore
+  Fail unless all three Store identity values are set, so the unsigned
+  .msixupload for Partner Center is always built. Tagged releases pass this:
+  Windows ships through the Microsoft Store, which signs the packages.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Label = $Version,
     [string]$PfxPath = "",
     [string]$PfxPassword = "",
-    [switch]$RequireSigning,
+    [switch]$RequireStore,
     [string[]]$Platforms = @("x64", "ARM64"),
     [string]$StoreIdentityName = $env:WINDOWS_STORE_IDENTITY_NAME,
     [string]$StorePublisher = $env:WINDOWS_STORE_PUBLISHER,
@@ -66,6 +66,9 @@ if ($hasStoreName) {
 }
 if ($hasStorePublisher -and -not $StorePublisher.StartsWith('CN=', [StringComparison]::Ordinal)) {
     throw "StorePublisher must start with 'CN='; copy Package/Identity/Publisher from Partner Center."
+}
+if ($RequireStore -and -not $buildStore) {
+    throw "-RequireStore: set all three WINDOWS_STORE_* identity values (or Store parameters) so the Partner Center upload is built."
 }
 if (-not $buildStore) {
     Write-Host "Skipping Store upload: set all three WINDOWS_STORE_* identity values (or Store parameters) to enable it."
@@ -116,8 +119,6 @@ if (-not $PfxPath -and $env:WINDOWS_PFX_B64) {
 if ($PfxPath) {
     $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($PfxPath, $PfxPassword)
     Write-Host "Signing with the provided certificate: $($cert.Subject)"
-} elseif ($RequireSigning) {
-    throw "-RequireSigning: no signing certificate. Set WINDOWS_PFX_B64 and WINDOWS_PFX_PASSWORD (or -PfxPath/-PfxPassword)."
 } else {
     $PfxPassword = [Guid]::NewGuid().ToString("N")
     $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Bowtie" `
