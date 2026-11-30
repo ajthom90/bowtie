@@ -30,6 +30,7 @@ object VodPlayer {
             .setMediaSourceFactory(HlsMediaSource.Factory(http))
             .setSeekBackIncrementMs(SEEK_BACK_MS)
             .setSeekForwardIncrementMs(SEEK_FORWARD_MS)
+            .setAudioAttributes(PlaybackAudio.ATTRIBUTES, /* handleAudioFocus = */ true)
             .build()
             .apply { setHandleAudioBecomingNoisy(true) }
     }

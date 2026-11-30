@@ -39,11 +39,43 @@
             />
         </Group>
 
+        <!-- Boot refresh got no answer (server rebooting, asleep, Wi-Fi
+             down): the sign-in is kept; Try again re-checks it. -->
+        <Group id="offlineGroup" visible="false">
+            <Label
+                id="offlineTitle"
+                width="1920"
+                height="80"
+                translation="[0, 360]"
+                text="Bowtie"
+                horizAlign="center"
+                color="0xF0A428FF"
+                font="font:LargeBoldSystemFont"
+            />
+            <Label
+                id="offlineMessage"
+                width="1200"
+                height="100"
+                translation="[360, 460]"
+                text="Can't reach your Bowtie server. Check your connection and try again."
+                horizAlign="center"
+                wrap="true"
+                color="0xF2EFE8FF"
+                font="font:MediumSystemFont"
+            />
+            <ButtonGroup
+                id="offlineButtons"
+                translation="[700, 600]"
+                minWidth="520"
+            />
+        </Group>
+
         <ConnectScene id="connectScene" visible="false" />
         <LoginScene id="loginScene" visible="false" />
         <HomeScene id="homeScene" visible="false" />
         <SettingsScene id="settingsScene" visible="false" />
         <RecordingsScene id="recordingsScene" visible="false" />
+        <GuideScene id="guideScene" visible="false" />
         <PlayerScene id="playerScene" visible="false" />
     </children>
 </component>

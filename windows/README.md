@@ -18,48 +18,14 @@ Windows 10 version 1809 or later and Windows 11, on **x64** (Intel/AMD) and
 
 ## Install
 
-Each [GitHub Release](https://github.com/ajthom90/bowtie/releases) has:
+Install **Bowtie** from the Microsoft Store. The Store signs and updates the
+app, so there is no certificate to trust.
 
-- `bowtie-windows-<version>.msixbundle` — the installer, one file for x64 and ARM64
-  (Windows picks the right one). Also as `bowtie-windows.msixbundle`.
-- `bowtie-windows-<version>.cer` — the certificate the bundle is signed with.
-- `bowtie-windows-<version>-x64.zip` / `-arm64.zip` — the app without installing.
-
-### Install the app (MSIX)
-
-The bundle is signed with a self-signed certificate, not one from a
-certificate authority, so Windows has to be told to trust it once. **Each
-release is signed with a new certificate**, so repeat step 1 when you update
-(unless the maintainer has set up a permanent signing certificate; see
-[Signing](#signing)).
-
-1. Trust the certificate. Download `bowtie-windows-<version>.cer`, double-click
-   it, choose **Install Certificate…** → **Local Machine** → **Place all
-   certificates in the following store** → **Browse…** → **Trusted People** →
-   **OK** → **Next** → **Finish**. (Needs an administrator.) Or, in an
-   administrator PowerShell:
-
-   ```powershell
-   Import-Certificate -FilePath .\bowtie-windows-0.11.0.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
-   ```
-
-2. Double-click `bowtie-windows-<version>.msixbundle` and choose **Install**
-   (or `Add-AppxPackage .\bowtie-windows-0.11.0.msixbundle`).
-
-3. Open **Bowtie** from Start, enter your server's address (the one you use
-   in a browser, like `192.168.1.20:8400`) and sign in.
-
-If Windows says sideloading is turned off (older Windows 10 builds), turn on
-**Settings → Privacy & security → For developers → Developer Mode** (Windows 11)
-or **Settings → Update & Security → For developers → Sideload apps / Developer
-mode** (Windows 10). Windows 10 2004 and later, and Windows 11, allow
-sideloading signed apps by default.
-
-The package is self-contained (.NET and the Windows App SDK runtime are
-inside), so there's nothing else to install. If Windows reports a missing
-`Microsoft.VCLibs.140.00.UWPDesktop` framework, install it from
-<https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx> (or the `arm64`
-link on that page) and try again.
+Each [GitHub Release](https://github.com/ajthom90/bowtie/releases) also has
+`bowtie-windows-<version>-x64.zip` / `-arm64.zip`, the app without installing.
+Releases no longer include a sideload `.msixbundle` or `.cer`: those were
+signed with a new self-signed certificate per build. To sideload a build of
+your own, run `scripts/package.ps1` (see [Build](#build) and [Signing](#signing)).
 
 ### Run without installing (zip)
 
@@ -167,8 +133,12 @@ certificate, and sets the manifest's `Publisher` to that certificate's
 subject (MSIX requires them to match).
 
 - **Default (no secrets)**: a new self-signed `CN=Bowtie` certificate per
-  build. Fine for sideloading, but people re-trust the new `.cer` on each
-  update.
+  build. Fine for local and branch builds, but people would re-trust a new
+  `.cer` on each update, so tagged releases don't publish the sideload bundle
+  or `.cer`. Releases ship through the Microsoft Store, which signs the
+  packages itself: `release.yml` fails unless the three `WINDOWS_STORE_*`
+  variables are set, so the unsigned `.msixupload` for Partner Center is
+  always built (workflow artifact `bowtie-windows-store`).
 - **A permanent certificate**: add repository secrets `WINDOWS_PFX_B64`
   (`[Convert]::ToBase64String([IO.File]::ReadAllBytes("bowtie.pfx"))`) and
   `WINDOWS_PFX_PASSWORD`. CI then signs every release with it, so users trust

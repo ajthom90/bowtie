@@ -241,6 +241,38 @@ class AppViewModelTest {
         assertNull(store.loadRefreshToken())
     }
 
+    @Test
+    fun bootstrapServerErrorGoesUnreachableAndKeepsToken() = runTest {
+        installMain()
+        store.save(baseUrl().toString(), "stored-refresh")
+        server.enqueue(MockResponse().setResponseCode(503).setBody("server restarting"))
+        server.enqueue(MockResponse().setBody(tokenPairJson(access = "a2", refresh = "r2")))
+
+        val vm = makeVmWithScope(this)
+        vm.start()
+        pumpUntil { vm.phase.value is AppViewModel.Phase.Unreachable }
+        assertEquals("stored-refresh", store.loadRefreshToken())
+        assertEquals(baseUrl().toString(), store.loadServer())
+
+        // Server back: Try again signs straight in.
+        vm.retry()
+        pumpUntil { vm.phase.value is AppViewModel.Phase.Ready }
+        assertEquals("r2", store.loadRefreshToken())
+    }
+
+    @Test
+    fun bootstrapServerDownGoesUnreachable() = runTest {
+        installMain()
+        val deadUrl = baseUrl()
+        server.shutdown()
+        store.save(deadUrl.toString(), "stored-refresh")
+
+        val vm = makeVmWithScope(this)
+        vm.start()
+        pumpUntil { vm.phase.value is AppViewModel.Phase.Unreachable }
+        assertEquals("stored-refresh", store.loadRefreshToken())
+    }
+
     // ── Connect / sign-in / sign-out / change-server ────────────────────────
 
     @Test

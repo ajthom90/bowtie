@@ -150,15 +150,19 @@ sub handleRequest(item as object)
         return
     end if
 
-    ' Explicit refresh (boot-rotate or manual).
+    ' Explicit refresh (boot-rotate or manual). Only a 401 (the server
+    ' refused the token) signs out; no answer / 5xx keeps the sign-in.
     if kind = "refresh"
         if parsed.ok = true
             applyRefreshOk(parsed.data)
             emitResponse(id, parsed)
-        else
+        else if bowtie.auth.isRefreshRejected(parsed)
             applyRefreshFail()
             emitResponse(id, parsed)
             drainQueueUnauthorized()
+        else
+            applyRefreshError()
+            emitResponse(id, parsed)
         end if
         return
     end if
@@ -231,12 +235,19 @@ sub doRefreshThenRetry(pendingItem as object, baseUrl as string)
     parsed = bowtie.client.parseResponse("refresh", result.httpCode, result.body, baseUrl)
 
     if parsed.ok <> true
-        applyRefreshFail()
-        emitResponse(pendingItem.id, {
-            ok: false
-            error: { code: 401, kind: "unauthorized", message: "session expired" }
-        })
-        drainQueueUnauthorized()
+        if bowtie.auth.isRefreshRejected(parsed)
+            applyRefreshFail()
+            emitResponse(pendingItem.id, {
+                ok: false
+                error: { code: 401, kind: "unauthorized", message: "session expired" }
+            })
+            drainQueueUnauthorized()
+        else
+            ' Server unreachable or erroring: keep the sign-in, and hand the
+            ' waiting request the refresh's error so its scene says so.
+            applyRefreshError()
+            emitResponse(pendingItem.id, parsed)
+        end if
         return
     end if
 
@@ -330,6 +341,13 @@ sub applyRefreshFail()
             clearAndSignOut()
         end if
     end for
+end sub
+
+' Refresh got no definite answer: keep the refresh token (no sign-out).
+sub applyRefreshError()
+    reduced = bowtie.auth.reduce(m.authState, { type: "refreshError" })
+    m.authState = reduced.state
+    publishUser()
 end sub
 
 ' Best-effort logout POST, then clear tokens (server kept) + authEvent.
