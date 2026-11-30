@@ -1063,6 +1063,147 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/recordings/{id}/download:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      summary: Prepare a ready recording as one MP4 for offline viewing
+      description: |
+        Starts remuxing the recording (H.264 video and its first AAC track, no
+        re-encode) into an MP4 if it isn't prepared yet, and reports where that
+        stands. Call again every couple of seconds until `state` is `ready`.
+        After a `failed` answer the next call tries again. Same access checks
+        as `/play`. Prepared copies nobody fetches for 3 days are deleted.
+      operationId: prepareRecordingDownload
+      tags: [dvr]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quality:
+                  type: string
+                  enum: [original]
+                  default: original
+      responses:
+        '200':
+          description: The download's state; `ready` carries a token-signed URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, quality]
+                properties:
+                  state:
+                    type: string
+                    enum: [preparing, ready, failed]
+                  quality:
+                    type: string
+                  progress:
+                    type: number
+                    description: 0..1 while preparing
+                  url:
+                    type: string
+                    description: GET this for the MP4 (ready; valid 12 h)
+                  sizeBytes:
+                    type: integer
+                    format: int64
+                  fileName:
+                    type: string
+                    description: A readable file name for saving
+                  durationSec:
+                    type: integer
+                  positionSec:
+                    type: integer
+                    description: The caller's resume position
+                  error:
+                    type: string
+                    description: Why preparing failed (failed)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Parental controls block this recording (`code` is `parental`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Not ready to play yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Downloads (or the DVR) aren't available on this server
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '507':
+          description: Not enough free disk on the server to prepare the copy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/recordings/{id}/download/{file}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: file
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [original.mp4]
+      - name: token
+        in: query
+        required: true
+        schema:
+          type: string
+    get:
+      summary: A prepared recording download (token from POST /download; no bearer)
+      description: Supports Range requests, so interrupted downloads resume.
+      operationId: getRecordingDownload
+      tags: [dvr]
+      responses:
+        '200':
+          description: The MP4 (`Content-Disposition` attachment with a readable name)
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Part of the MP4 (Range request)
+        '403':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recording gone, or the copy isn't prepared (POST /download again)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/feed:
     post:
       summary: Create (or rotate) the caller's IPTV feed key

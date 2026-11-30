@@ -18,6 +18,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   login accepts an optional `deviceName`.
 - **Change password in the web app** (Account → Change password), with an
   8-character minimum and a confirmation field. This browser stays signed in.
+- **Download recordings to watch offline (web, and the server side for the
+  apps).** Recordings has a **Download** button on every recording you can
+  play: the server prepares one MP4 (the recording's own video and stereo
+  audio, copied without re-encoding, so it takes seconds) and your browser
+  saves it. Downloads resume if they're interrupted. The phone and tablet
+  apps will use the same `POST /api/v1/recordings/{id}/download` endpoint.
+  Prepared copies are deleted after 3 days unused, and first when disk is
+  low. Design: `docs/superpowers/specs/2026-11-30-offline-downloads-design.md`.
 
 ### Security
 

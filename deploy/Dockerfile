@@ -21,7 +21,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2: Go server (embeds dist), CGO disabled for static binary
 # ---------------------------------------------------------------------------
-FROM golang:1.22 AS server
+FROM golang:1.27 AS server
 
 WORKDIR /src/server
 

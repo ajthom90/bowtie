@@ -410,7 +410,10 @@ func TestShutdownDuringDetectionLeavesItForNextStart(t *testing.T) {
 	}
 	e.svc.Shutdown()
 	select {
-	case <-d.ended:
+	case err := <-d.ended:
+		if err == nil {
+			t.Fatal("detection ended without its context being cancelled")
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("detection kept running after shutdown")
 	}

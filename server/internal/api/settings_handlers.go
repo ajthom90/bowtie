@@ -515,11 +515,10 @@ func (s *Server) validateAndBuildSettingsMap(req putSettingsRequest) (map[string
 			}
 		}
 		kv[settings.KeyNotifyURL] = u
-		switch {
-		case u == "":
+		if u == "" {
 			kv[settings.KeyNotifyUsername] = ""
 			kv[settings.KeyNotifyPassword] = ""
-		default:
+		} else {
 			if username != nil {
 				kv[settings.KeyNotifyUsername] = strings.TrimSpace(*username)
 			}
