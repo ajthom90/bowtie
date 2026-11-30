@@ -16,6 +16,9 @@
         <!-- Set each time a load ends with something on screen to act on (the
              list, the empty note or an error): AppScene's launch beacon. -->
         <field id="settled" type="boolean" alwaysNotify="true" value="false" />
+        <!-- A deep link to follow once the next load lands: {kind, id} from
+             bowtie.deepLink.parse (AppScene sets it when signed in). -->
+        <field id="deepLink" type="assocarray" alwaysNotify="true" />
     </interface>
     <script type="text/brightscript" uri="HomeScene.bs" />
     <children>

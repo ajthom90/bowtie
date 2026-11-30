@@ -1,0 +1,62 @@
+' Deep links (Roku certification 5.1 / 5.2): a launch, or an roInput event
+' while running, may carry contentId + mediaType. Bowtie's content ids:
+'
+'   mediaType=live                         contentId = a channel id
+'   episode, movie, shortFormVideo,
+'   tvSpecial, special                     contentId = a recording id
+'   series, season                         opens Recordings (no direct play)
+'
+' Direct to play: a channel starts in the player, a recording at its saved
+' position, both after sign-in. A link Bowtie can't follow (unknown type, a
+' channel not on this server or busy, a recording not ready or blocked by
+' parental controls) leaves the app on Home.
+'
+' Pure: plain AAs in and out, tested under brs.
+
+import "pkg:/source/lib/Recordings.bs"
+
+namespace bowtie.deepLink
+
+    ' Launch args or roInput info → {kind, id} or invalid.
+    ' kind: "channel" | "recording" | "recordings".
+    function parse(args as dynamic) as dynamic
+        if args = invalid or Type(args) <> "roAssociativeArray" then return invalid
+        contentId = bowtie.recordings.asString(args.contentId).trim()
+        mediaType = LCase(bowtie.recordings.asString(args.mediaType).trim())
+        if contentId = "" or mediaType = "" then return invalid
+        if mediaType = "live"
+            return { kind: "channel", id: contentId }
+        end if
+        if mediaType = "episode" or mediaType = "movie" or mediaType = "shortformvideo" or mediaType = "tvspecial" or mediaType = "special"
+            return { kind: "recording", id: contentId }
+        end if
+        if mediaType = "series" or mediaType = "season"
+            return { kind: "recordings", id: contentId }
+        end if
+        return invalid
+    end function
+
+    ' Index of the channel with this id among the joinable ones, or -1.
+    function channelIndex(channels as dynamic, id as string) as integer
+        if channels = invalid or Type(channels) <> "roArray" then return -1
+        for i = 0 to channels.count() - 1
+            ch = channels[i]
+            if ch <> invalid and bowtie.recordings.asString(ch.id) = id then return i
+        end for
+        return -1
+    end function
+
+    ' The recording with this id from normalized recordings, if it can play
+    ' now (ready, not locked by parental controls); else invalid.
+    function playableRecording(list as dynamic, id as string) as dynamic
+        if list = invalid or Type(list) <> "roArray" then return invalid
+        for each r in list
+            if r <> invalid and bowtie.recordings.asString(r.id) = id
+                if r.state = "ready" and r.locked <> true then return r
+                return invalid
+            end if
+        end for
+        return invalid
+    end function
+
+end namespace

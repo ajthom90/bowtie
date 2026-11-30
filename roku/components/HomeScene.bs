@@ -37,6 +37,7 @@ import "pkg:/source/lib/Recordings.bs"
 import "pkg:/source/lib/ContinueWatching.bs"
 import "pkg:/source/lib/Registry.bs"
 import "pkg:/source/lib/Tuners.bs"
+import "pkg:/source/lib/DeepLink.bs"
 
 const EMPTY_COPY = "No channels yet. Ask your admin to enable some."
 const GUIDE_WINDOW_SECS = 4 * 3600
@@ -102,6 +103,9 @@ sub init()
     m.recents = []
     ' Continue watching items (normalized recordings, display order).
     m.continueItems = []
+    ' Every recorded recording from the last load (deep links look here).
+    m.recordedList = []
+    m.pendingLink = invalid
     ' In-flight Remove from Continue watching: {id, recordingId}.
     m.pendingRemove = invalid
     m.removeSeq = 0
@@ -139,6 +143,7 @@ sub init()
     m.watchableTimer.observeField("fire", "onWatchableTimer")
     renderFilters()
     m.top.observeField("visible", "onVisible")
+    m.top.observeField("deepLink", "onDeepLink")
     m.top.observeField("apiTask", "onApiTaskSet")
 end sub
 
@@ -981,7 +986,11 @@ sub handleContinueResponse(resp as object)
     m.pendingContinueId = ""
     ' Any error (404 from a server without recordings included) hides the row.
     items = []
-    if resp.ok = true then items = bowtie.continueWatching.fromResponse(resp.data)
+    m.recordedList = []
+    if resp.ok = true
+        items = bowtie.continueWatching.fromResponse(resp.data)
+        m.recordedList = bowtie.recordings.parseList(resp.data)
+    end if
     m.continueItems = items
     renderContinue(-1)
     updateRows()
@@ -1233,6 +1242,7 @@ end sub
 sub showEmpty()
     setLoading(false)
     m.top.settled = true
+    m.pendingLink = invalid
     m.emptyLabel.text = EMPTY_COPY
     m.emptyLabel.visible = true
     m.errorGroup.visible = false
@@ -1246,6 +1256,7 @@ end sub
 sub showError(message as string)
     setLoading(false)
     m.top.settled = true
+    m.pendingLink = invalid
     m.emptyLabel.visible = false
     m.errorGroup.visible = true
     m.errorLabel.text = message
@@ -1279,6 +1290,34 @@ sub showList()
     m.focusContinueOnShow = false
     m.focusFiltersOnShow = false
     m.top.settled = true
+    followDeepLink()
+end sub
+
+' A deep link (launch or roInput): reload so the channel and recording lists
+' are fresh, then follow it when the list shows (followDeepLink).
+sub onDeepLink()
+    link = m.top.deepLink
+    if link = invalid or link.kind = invalid then return
+    m.pendingLink = link
+    if m.top.visible = true and m.busy <> true then loadChannels()
+end sub
+
+' Direct to play (certification 5.2): the channel in the player, the
+' recording at its saved position, a series to Recordings. Anything this
+' server can't play stays on Home.
+sub followDeepLink()
+    link = m.pendingLink
+    m.pendingLink = invalid
+    if link = invalid then return
+    if link.kind = "channel"
+        idx = bowtie.deepLink.channelIndex(m.joinable, link.id)
+        if idx >= 0 then selectChannelAt(idx)
+    else if link.kind = "recording"
+        rec = bowtie.deepLink.playableRecording(m.recordedList, link.id)
+        if rec <> invalid then m.top.resumeRecording = rec
+    else if link.kind = "recordings"
+        m.top.openRecordings = true
+    end if
 end sub
 
 sub setLoading(on as boolean)
