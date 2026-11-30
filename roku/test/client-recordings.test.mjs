@@ -185,6 +185,17 @@ test('playRecording: server-relative playlistUrl resolves against the base; 409 
     assert.equal(out.busy.error.message, "this recording isn't ready to play yet");
 });
 
+test('playRecording: bifUrl resolves when the server has thumbnails, else ""', () => {
+    const withBif = JSON.stringify({ playlistUrl: '/api/v1/recordings/7/hls/index.m3u8?token=t', bifUrl: '/api/v1/recordings/7/hls/thumbs.bif?token=t', positionSec: 0, durationSec: 60 });
+    const without = JSON.stringify({ playlistUrl: '/api/v1/recordings/7/hls/index.m3u8?token=t', positionSec: 0, durationSec: 60 });
+    const out = runBrs(LIB, `
+        out.yes = bowtie_client_parseResponse("playRecording", 200, ${lit(withBif)}, "${BASE}")
+        out.no = bowtie_client_parseResponse("playRecording", 200, ${lit(without)}, "${BASE}")
+    `);
+    assert.equal(out.yes.data.bifUrl, `${API}/recordings/7/hls/thumbs.bif?token=t`);
+    assert.equal(out.no.data.bifUrl, '');
+});
+
 // ── Series recording rules ──────────────────────────────────────────────────
 
 test('recordingRules → GET /recording-rules; createRecordingRule → POST {channelId, programStart}', () => {

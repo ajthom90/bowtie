@@ -457,3 +457,47 @@ func TestRecordingPositionNeedsPlayAccess(t *testing.T) {
 		t.Fatalf("allowed recording: %d, want 204", c)
 	}
 }
+
+// Trick-play thumbnails: play names bifUrl only once thumbs.bif exists, and
+// the file is served with the recording's token like its playlists.
+func TestPlayRecordingBifURL(t *testing.T) {
+	e := newDVREnv(t)
+	recDir := filepath.Join(e.dir, "3-show")
+	hls := filepath.Join(recDir, "hls")
+	if err := os.MkdirAll(hls, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(hls, "index.m3u8"), []byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv720.m3u8\n"), 0o644)
+	id, _ := e.st.CreateRecording(store.Recording{UserID: e.aliceID, ChannelID: e.ids["9.1"], ChannelName: "9.1 B", Title: "Done",
+		Start: e.showAt.Add(-48 * time.Hour), Stop: e.showAt.Add(-47 * time.Hour), State: store.RecScheduled, CreatedAt: time.Now()})
+	r, _ := e.st.RecordingByID(id)
+	r.State, r.Dir, r.DurationSec = store.RecReady, recDir, 6
+	_ = e.st.UpdateRecording(r)
+
+	play := func() map[string]any {
+		rr := doJSON(t, e.h, "POST", fmt.Sprintf("/api/v1/recordings/%d/play", id), nil, e.alice)
+		var body map[string]any
+		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &body) != nil {
+			t.Fatalf("play %d %s", rr.Code, rr.Body.String())
+		}
+		return body
+	}
+	if _, ok := play()["bifUrl"]; ok {
+		t.Fatal("bifUrl before thumbs.bif exists")
+	}
+	_ = os.WriteFile(filepath.Join(hls, "thumbs.bif"), []byte("BIFDATA"), 0o644)
+	bif, _ := play()["bifUrl"].(string)
+	if !strings.HasPrefix(bif, fmt.Sprintf("/api/v1/recordings/%d/hls/thumbs.bif?token=", id)) {
+		t.Fatalf("bifUrl %q", bif)
+	}
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, httptest.NewRequest("GET", bif, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "BIFDATA" || rec.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("bif %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	bad := httptest.NewRecorder()
+	e.h.ServeHTTP(bad, httptest.NewRequest("GET", fmt.Sprintf("/api/v1/recordings/%d/hls/thumbs.bif?token=nope", id), nil))
+	if bad.Code != http.StatusForbidden {
+		t.Fatalf("bad token %d", bad.Code)
+	}
+}

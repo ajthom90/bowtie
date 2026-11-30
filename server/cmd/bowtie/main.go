@@ -199,6 +199,7 @@ func run(ctx context.Context, cfg config.Config) (addr string, shutdown func(), 
 		Padding:      settingsProv.DVRPadding,
 		Notifier:     notifier,
 		Remuxer:      dvr.FFmpegRemuxer{FFmpegPath: cfg.FFmpegPath},
+		Thumbnailer:  dvr.FFmpegThumbnailer{FFmpegPath: cfg.FFmpegPath},
 	})
 	go dvrSvc.Run(rootCtx)
 
