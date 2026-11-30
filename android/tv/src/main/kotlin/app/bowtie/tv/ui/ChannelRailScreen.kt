@@ -83,6 +83,7 @@ fun ChannelRailScreen(
     onOpenChannel: (Channel) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRecordings: () -> Unit,
+    onOpenGuide: () -> Unit,
     continueWatching: ContinueWatchingViewModel,
     /** Continue watching: plays the recording; returns why it can't, or null. */
     onResumeRecording: suspend (Recording) -> String?,
@@ -316,6 +317,16 @@ fun ChannelRailScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = onOpenGuide,
+                        colors = tvButtonColors(),
+                    ) {
+                        Text(
+                            text = "Guide",
+                            style = BowtieType.body,
+                            color = BowtieColors.amber,
+                        )
+                    }
                     Button(
                         onClick = onOpenRecordings,
                         colors = tvButtonColors(),

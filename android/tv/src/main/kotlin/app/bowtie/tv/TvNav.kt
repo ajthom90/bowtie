@@ -26,27 +26,37 @@ import app.bowtie.core.ClientCaps
 import app.bowtie.core.EncryptedTokenStore
 import app.bowtie.core.GuideFilterPrefs
 import app.bowtie.core.GuideFilterStore
+import app.bowtie.core.GuideLogic
 import app.bowtie.core.TokenStore
 import app.bowtie.core.User
 import app.bowtie.core.vm.AppViewModel
 import app.bowtie.core.vm.ChannelListViewModel
 import app.bowtie.core.vm.ContinueWatchingViewModel
+import app.bowtie.core.vm.GuideGridViewModel
 import app.bowtie.core.vm.PlayerViewModel
 import app.bowtie.core.vm.RecordingsViewModel
 import app.bowtie.tv.ui.ChannelRailScreen
 import app.bowtie.tv.ui.ConnectScreen
 import app.bowtie.tv.ui.LoginScreen
 import app.bowtie.tv.ui.SettingsScreen
+import app.bowtie.tv.ui.TvGuideScreen
 import app.bowtie.tv.ui.TvPlayerScreen
 import app.bowtie.tv.ui.TvRecordingPlayerScreen
 import app.bowtie.tv.ui.TvRecordingsScreen
 import okhttp3.HttpUrl
+import java.time.Instant
 
 /** In-app routes once [AppViewModel.Phase.Ready]. */
 private sealed class ReadyRoute {
     data object Channels : ReadyRoute()
     data object Settings : ReadyRoute()
-    data class Player(val channel: Channel, val nowTitle: String?) : ReadyRoute()
+    data class Player(
+        val channel: Channel,
+        val nowTitle: String?,
+        /** Where Back goes: Channels, or the Guide when it started playback. */
+        val returnTo: ReadyRoute = Channels,
+    ) : ReadyRoute()
+    data object Guide : ReadyRoute()
     data object Recordings : ReadyRoute()
     data class RecordingPlayer(
         val start: RecordingsViewModel.PlayStart,
@@ -144,6 +154,12 @@ private fun ReadyShell(
         factory = factory,
     )
 
+    val guideViewModel: GuideGridViewModel = viewModel(
+        viewModelStoreOwner = owner,
+        key = "guide-${client.server}",
+        factory = factory,
+    )
+
     var route by remember(client.server) { mutableStateOf<ReadyRoute>(ReadyRoute.Channels) }
     val listState by channelListViewModel.state.collectAsStateWithLifecycle()
     val channelList = when (val s = listState) {
@@ -169,6 +185,7 @@ private fun ReadyShell(
                 },
                 onOpenSettings = { route = ReadyRoute.Settings },
                 onOpenRecordings = { route = ReadyRoute.Recordings },
+                onOpenGuide = { route = ReadyRoute.Guide },
                 continueWatching = continueWatchingViewModel,
                 onResumeRecording = { r ->
                     when (val res = recordingsViewModel.resume(r)) {
@@ -180,6 +197,20 @@ private fun ReadyShell(
                     }
                 },
                 awaitRecordingSaves = recordingsViewModel::awaitSaves,
+                modifier = modifier,
+            )
+        }
+        is ReadyRoute.Guide -> {
+            TvGuideScreen(
+                viewModel = guideViewModel,
+                onWatch = { channel ->
+                    val nowTitle = (guideViewModel.state.value as? GuideGridViewModel.LoadState.Loaded)
+                        ?.rows?.find { it.channel.id == channel.id }
+                        ?.programs?.let { GuideLogic.nowNext(it, Instant.now()).now?.title }
+                    playerViewModel.play(channel)
+                    route = ReadyRoute.Player(channel = channel, nowTitle = nowTitle, returnTo = ReadyRoute.Guide)
+                },
+                onBack = { route = ReadyRoute.Channels },
                 modifier = modifier,
             )
         }
@@ -219,9 +250,9 @@ private fun ReadyShell(
                 maxQuality = user.maxQuality,
                 nowTitle = r.nowTitle,
                 onChannelChanged = { channel, nowTitle ->
-                    route = ReadyRoute.Player(channel = channel, nowTitle = nowTitle)
+                    route = ReadyRoute.Player(channel = channel, nowTitle = nowTitle, returnTo = r.returnTo)
                 },
-                onBack = { route = ReadyRoute.Channels },
+                onBack = { route = r.returnTo },
                 modifier = modifier,
                 programEndMs = { channel -> channelListViewModel.programEndMs(channel) },
             )
@@ -266,6 +297,8 @@ private class ReadyViewModelFactory(
                 PlayerViewModel(client = client, caps = caps) as T
             modelClass.isAssignableFrom(RecordingsViewModel::class.java) ->
                 RecordingsViewModel(client = client) as T
+            modelClass.isAssignableFrom(GuideGridViewModel::class.java) ->
+                GuideGridViewModel(client = client) as T
             modelClass.isAssignableFrom(ContinueWatchingViewModel::class.java) ->
                 ContinueWatchingViewModel(client = client) as T
             else -> error("Unknown ViewModel class: ${modelClass.name}")
