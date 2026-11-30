@@ -20,6 +20,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **"All tuners in use" while no one is watching.** After you left or
+  changed a channel, its tuner stayed held for about a minute, so flipping
+  through channels or a recording starting just then could fail with "all
+  tuners in use". Now, when every tuner is busy, Bowtie first frees the ones
+  nobody is watching and tries again. Channels someone is still watching or
+  recording are never taken.
 - **Android: live TV stops when you leave the app.** Pressing Home on Fire TV
   or Android TV, locking the phone, or switching apps without Picture in
   Picture left the channel playing in the background and kept a tuner busy

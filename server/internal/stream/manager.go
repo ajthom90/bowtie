@@ -284,12 +284,23 @@ func (m *Manager) Start(ctx context.Context, user store.User, channelID int64, c
 	}
 
 	fallback := false
+	reclaimed := false
 	var lastErr error
 	for attempt := 0; attempt < startMaxAttempts; attempt++ {
 		tracks := m.multitrack && !fallback
 		h, err, retry := m.startAttempt(ctx, user, res, ch, key, decision, inputURL, adaptive, tracks)
 		if err == nil {
 			return h, nil
+		}
+		if !reclaimed && errors.Is(err, ErrTunersBusy) {
+			// Sessions nobody is watching (empty grace) and device streams in
+			// their close tail still hold tuners. Free them and try once more.
+			reclaimed = true
+			if n := m.ReclaimIdleTuners(); n > 0 {
+				log.Printf("stream: channel %d: all tuners in use; released %d idle stream(s), retrying", ch.ID, n)
+				attempt-- // not a duplicate-key retry
+				continue
+			}
 		}
 		if !fallback && (tracks || adaptive) && errors.Is(err, errPlaylistNotReady) {
 			// One retry in the simplest shape: one rung at this viewer's
@@ -590,6 +601,30 @@ func (m *Manager) removeViewerLocked(viewerID string) {
 	if len(sess.viewers) == 0 && sess.emptySince.IsZero() {
 		sess.emptySince = m.now()
 	}
+}
+
+// ReclaimIdleTuners frees tuners nobody is using: it ends every session
+// with no viewers (one in its empty grace) and closes every device stream
+// with no subscribers (one in its close tail) at once, instead of waiting for
+// the grace and tail to run out. Streams a DVR capture or a viewer still uses
+// are kept. It returns how many sessions and device streams it closed; 0
+// means retrying a busy tuner won't help.
+func (m *Manager) ReclaimIdleTuners() int {
+	n := 0
+	m.mu.Lock()
+	for _, sess := range m.sessions {
+		if sess.terminated || len(sess.viewers) > 0 {
+			continue
+		}
+		// Ranging a map while deleting from it is safe in Go.
+		m.teardownSessionLocked(sess)
+		n++
+	}
+	m.mu.Unlock()
+	if m.ingest != nil {
+		n += m.ingest.ReleaseIdle()
+	}
+	return n
 }
 
 // ChannelReception returns a channel's last tune outcome (see Reception).
