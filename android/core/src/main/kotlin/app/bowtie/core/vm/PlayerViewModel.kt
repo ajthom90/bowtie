@@ -8,6 +8,8 @@ import app.bowtie.core.BowtieError
 import app.bowtie.core.Channel
 import app.bowtie.core.ClientCaps
 import app.bowtie.core.CreatedSession
+import app.bowtie.core.IdleWatch
+import app.bowtie.core.RecoveryBudget
 import app.bowtie.core.SignalReading
 import app.bowtie.core.ViewerErrors
 import kotlinx.coroutines.CancellationException
@@ -36,6 +38,12 @@ import kotlinx.coroutines.launch
  * - Slow start: after [SLOW_START_MS] still [State.Starting], [slowStart] turns
  *   true and the player shows [SLOW_START_NOTE] instead of "Starting…". Every
  *   zap / new start resets it.
+ * - Recovery: [onPlaybackFailed] and a heartbeat 404 (viewer gone) open a new
+ *   session by themselves within [RecoveryBudget]; only then [State.Failed].
+ *   Failed and TunersBusy never hold a viewer: it is deleted and beats stop.
+ * - "Still watching?" ([IdleWatch]): the screen reports input
+ *   ([noteActivity]) and pauses ([onPausedChanged]) and calls [tickIdle]
+ *   about once a second; [idlePromptMs] drives the prompt.
  */
 class PlayerViewModel(
     private val client: BowtieClient,
@@ -49,6 +57,8 @@ class PlayerViewModel(
      * sleeper that never schedules so `advanceUntilIdle` stays finite.
      */
     private val heartbeatSleeper: suspend (Long) -> Unit = { ms -> delay(ms) },
+    /** Wall clock for recovery and "Still watching?" (tests inject one). */
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     sealed class State {
@@ -56,7 +66,11 @@ class PlayerViewModel(
         data object Starting : State()
         data class Playing(val s: CreatedSession) : State()
         data object Stalled : State()
-        data class Failed(val message: String) : State()
+        /**
+         * No viewer is held. [idleStop]: stopped because "Still watching?" went
+         * unanswered (show [IdleWatch] copy and a Resume button).
+         */
+        data class Failed(val message: String, val idleStop: Boolean = false) : State()
         data class TunersBusy(val sessions: List<ActiveSessionSummary>, val otherInUse: Int = 0) : State()
     }
 
@@ -81,8 +95,11 @@ class PlayerViewModel(
 
         const val SLOW_START_MS = 5_000L
 
+        const val RECONNECTING_TEXT = "Reconnecting…"
+
         /** The spinner's text while [State.Starting]. */
-        fun startingText(slow: Boolean): String = if (slow) SLOW_START_NOTE else "Starting…"
+        fun startingText(slow: Boolean, reconnecting: Boolean = false): String =
+            if (reconnecting) RECONNECTING_TEXT else if (slow) SLOW_START_NOTE else "Starting…"
 
         /** Client heartbeat interval (spec C). */
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -151,6 +168,20 @@ class PlayerViewModel(
      */
     val slowStart: StateFlow<Boolean> = _slowStart.asStateFlow()
 
+    private val _reconnecting = MutableStateFlow(false)
+
+    /** An automatic restart (after a playback failure) is opening a new session. */
+    val reconnecting: StateFlow<Boolean> = _reconnecting.asStateFlow()
+
+    private val _idlePromptMs = MutableStateFlow<Long?>(null)
+
+    /** "Still watching?" is up with this long left (ms); null when not asking. */
+    val idlePromptMs: StateFlow<Long?> = _idlePromptMs.asStateFlow()
+
+    private val recovery = RecoveryBudget()
+    private var lastActivityMs: Long = nowMs()
+    private var pausedSinceMs: Long? = null
+
     /** `""` = Auto. */
     var selectedProfile: String = ""
 
@@ -175,6 +206,8 @@ class PlayerViewModel(
     fun play(channel: Channel) {
         _currentChannel.value = channel
         authFailureRetried = false
+        recovery.reset()
+        _reconnecting.value = false
         scheduleReplace()
     }
 
@@ -183,6 +216,8 @@ class PlayerViewModel(
         selectedProfile = p
         if (_currentChannel.value == null) return
         authFailureRetried = false
+        recovery.reset()
+        _reconnecting.value = false
         scheduleReplace()
     }
 
@@ -199,6 +234,8 @@ class PlayerViewModel(
         lastSession = null
         _currentChannel.value = null
         authFailureRetried = false
+        _reconnecting.value = false
+        _idlePromptMs.value = null
 
         if (viewerId != null) {
             workScope.launch {
@@ -216,7 +253,7 @@ class PlayerViewModel(
         val current = _state.value
         if (current !is State.Playing && current !is State.Stalled) return
         if (authFailureRetried) {
-            _state.value = State.Failed(PLAYBACK_AUTH_FAILED_MESSAGE)
+            failAndRelease(State.Failed(PLAYBACK_AUTH_FAILED_MESSAGE))
             return
         }
         authFailureRetried = true
@@ -243,11 +280,72 @@ class PlayerViewModel(
     }
 
     /**
-     * Exhausted Media3 network retries: surface [State.Failed] without
-     * deleting the session so Retry can re-create via [play].
+     * Exhausted Media3 network retries (or another fatal player error): open a
+     * new session by itself while [RecoveryBudget] allows; otherwise show
+     * [message] and let the session go (Retry re-creates via [play]).
      */
     fun onPlaybackFailed(message: String) {
-        _state.value = State.Failed(message)
+        val current = _state.value
+        if (current !is State.Playing && current !is State.Stalled && current !is State.Starting) return
+        if (_currentChannel.value != null && recovery.allowRestart(nowMs())) {
+            _reconnecting.value = true
+            scheduleReplace()
+            return
+        }
+        failAndRelease(State.Failed(message))
+    }
+
+    /** Show [failed] and let the viewer go, so an error screen never holds a tuner. */
+    private fun failAndRelease(failed: State) {
+        replaceJob?.cancel()
+        replaceJob = null
+        resetSlowStart()
+        stopHeartbeat()
+        generation++
+        val viewerId = activeViewerId
+        activeViewerId = null
+        lastSession = null
+        _reconnecting.value = false
+        _idlePromptMs.value = null
+        if (viewerId != null) {
+            workScope.launch { client.deleteSession(viewerId) }
+        }
+        _state.value = failed
+    }
+
+    // ── Still watching? ─────────────────────────────────────────────────────
+
+    /** Any touch, key or remote press while the player is shown. */
+    fun noteActivity() {
+        // While the prompt is up only Keep watching answers it.
+        if (_idlePromptMs.value != null) return
+        lastActivityMs = nowMs()
+    }
+
+    /** "Keep watching" on the prompt. */
+    fun keepWatching() {
+        lastActivityMs = nowMs()
+        _idlePromptMs.value = null
+    }
+
+    fun onPausedChanged(paused: Boolean) {
+        if (!paused) pausedSinceMs = null
+        else if (pausedSinceMs == null) pausedSinceMs = nowMs()
+    }
+
+    /** About once a second: show, count down or act on "Still watching?". */
+    fun tickIdle() {
+        val current = _state.value
+        if (current !is State.Playing && current !is State.Stalled) {
+            _idlePromptMs.value = null
+            return
+        }
+        val left = IdleWatch.remainingMs(nowMs(), lastActivityMs, pausedSinceMs)
+        if (left != null && left <= 0L) {
+            failAndRelease(State.Failed(IdleWatch.STOPPED_MESSAGE, idleStop = true))
+            return
+        }
+        _idlePromptMs.value = left
     }
 
     fun clearChannelsStale() {
@@ -317,6 +415,10 @@ class PlayerViewModel(
             activeViewerId = session.viewerId
             lastSession = session
             _channelsStale.value = false
+            _reconnecting.value = false
+            // A new session counts as activity (someone just started or resumed it).
+            lastActivityMs = nowMs()
+            pausedSinceMs = null
             _state.value = State.Playing(session)
             resetSlowStart()
             startHeartbeat(viewerId = session.viewerId, playlistUrl = session.playlistUrl)
@@ -327,6 +429,7 @@ class PlayerViewModel(
             handleCreateError(e, channel, gen, isRetry)
         } catch (e: Exception) {
             if (!isCurrent(gen)) return
+            _reconnecting.value = false
             // e.g. an undecodable response: plain words; the cause goes to the log.
             _state.value = State.Failed(ViewerErrors.message(e))
         }
@@ -353,6 +456,12 @@ class PlayerViewModel(
                     if (activeViewerId == viewerId) setSignal(reading)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: BowtieError.NotFound) {
+                    // 404: reaped or the server restarted. Nothing to DELETE; open a new one.
+                    if (activeViewerId != viewerId) return@launch
+                    activeViewerId = null
+                    onPlaybackFailed(ViewerErrors.STREAM_STOPPED)
+                    return@launch
                 } catch (e: BowtieError.Parental) {
                     // Parental controls stopped this viewer (the program changed): say why.
                     if (activeViewerId != viewerId) return@launch
@@ -392,6 +501,7 @@ class PlayerViewModel(
         gen: Long,
         isRetry: Boolean,
     ) {
+        if (error !is BowtieError.NegotiationFailed || isRetry) _reconnecting.value = false
         when (error) {
             is BowtieError.NegotiationFailed -> {
                 // 422: force Auto and retry once; second 422 → device-can't-play.

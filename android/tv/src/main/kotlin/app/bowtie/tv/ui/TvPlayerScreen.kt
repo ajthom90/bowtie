@@ -55,6 +55,7 @@ import app.bowtie.core.Channel
 import app.bowtie.core.GuideLogic
 import app.bowtie.core.SessionInfoMeta
 import app.bowtie.core.SignalCopy
+import app.bowtie.core.IdleWatch
 import app.bowtie.core.SleepTimer
 import app.bowtie.core.player.PlayerEngine
 import app.bowtie.core.player.TrackPrefsStore
@@ -103,6 +104,8 @@ fun TvPlayerScreen(
     val state by playerViewModel.state.collectAsStateWithLifecycle()
     val signal by playerViewModel.signal.collectAsStateWithLifecycle()
     val slowStart by playerViewModel.slowStart.collectAsStateWithLifecycle()
+    val reconnecting by playerViewModel.reconnecting.collectAsStateWithLifecycle()
+    val idlePromptMs by playerViewModel.idlePromptMs.collectAsStateWithLifecycle()
     // Only while this session is open: a failed or busy panel says enough.
     val sessionOpen = state is PlayerViewModel.State.Playing || state is PlayerViewModel.State.Stalled
     val weakNote = if (sessionOpen) SignalCopy.weakNote(signal) else null
@@ -202,7 +205,9 @@ fun TvPlayerScreen(
     // tuner). Un-keyed remember, so it survives zaps (route changes channel).
     val sleepTimer = rememberSleepTimer { leave() }
     val sleepStatus by sleepTimer.status.collectAsStateWithLifecycle()
-    val sleepWarning = sleepStatus.warning
+    // A prompt with Keep watching is up: the sleep timer's last minute, or
+    // "Still watching?" (which takes the same place and wins).
+    val sleepWarning = sleepStatus.warning || idlePromptMs != null
 
     fun zap(delta: Int) {
         val list = channelsLatest.value
@@ -322,6 +327,15 @@ fun TvPlayerScreen(
         }
     }
 
+    // "Still watching?" clock: pause state and a tick once a second.
+    LaunchedEffect(engine) {
+        while (true) {
+            kotlinx.coroutines.delay(1_000L)
+            viewModelLatest.value.onPausedChanged(!engine.player.playWhenReady)
+            viewModelLatest.value.tickIdle()
+        }
+    }
+
     // Sync display channel if parent route changes without zap.
     LaunchedEffect(channel.id) {
         displayChannel = channel
@@ -335,6 +349,8 @@ fun TvPlayerScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                // Any remote press counts for "Still watching?" (not as an answer to it).
+                playerViewModel.noteActivity()
                 if (showDrawer || sleepWarning) {
                     // Let drawer / prompt children handle navigation; only intercept BACK.
                     if (event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK &&
@@ -452,7 +468,18 @@ fun TvPlayerScreen(
             )
         }
 
-        if (sleepWarning) {
+        val idleLeft = idlePromptMs
+        if (idleLeft != null) {
+            TvSleepWarning(
+                remainingMs = idleLeft,
+                text = "${IdleWatch.PROMPT_TITLE} ${IdleWatch.promptText(idleLeft)}",
+                focusRequester = sleepWarningFocusRequester,
+                onKeepWatching = { playerViewModel.keepWatching() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 120.dp),
+            )
+        } else if (sleepWarning) {
             TvSleepWarning(
                 remainingMs = sleepStatus.remainingMs ?: 0L,
                 focusRequester = sleepWarningFocusRequester,
@@ -475,7 +502,7 @@ fun TvPlayerScreen(
                         text = if (state is PlayerViewModel.State.Stalled) {
                             "Reconnecting…"
                         } else {
-                            PlayerViewModel.startingText(slowStart)
+                            PlayerViewModel.startingText(slowStart, reconnecting)
                         },
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -485,8 +512,11 @@ fun TvPlayerScreen(
                 }
             }
             is PlayerViewModel.State.Failed -> {
+                val failed = state as PlayerViewModel.State.Failed
                 TvErrorPanel(
-                    title = (state as PlayerViewModel.State.Failed).message,
+                    title = if (failed.idleStop) IdleWatch.STOPPED_TITLE else failed.message,
+                    detail = if (failed.idleStop) failed.message else null,
+                    retryLabel = if (failed.idleStop) IdleWatch.RESUME_LABEL else "Try again",
                     onRetry = { playerViewModel.play(displayChannel) },
                     onBack = { leave() },
                 )
@@ -694,6 +724,7 @@ internal fun drawerButtonColors(selected: Boolean) = ButtonDefaults.colors(
 private fun TvErrorPanel(
     title: String,
     detail: String? = null,
+    retryLabel: String = "Try again",
     onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -737,7 +768,7 @@ private fun TvErrorPanel(
                     disabledContentColor = BowtieColors.dim,
                 ),
             ) {
-                Text("Try again", style = BowtieType.body)
+                Text(retryLabel, style = BowtieType.body)
             }
             Spacer(Modifier.height(12.dp))
             Button(

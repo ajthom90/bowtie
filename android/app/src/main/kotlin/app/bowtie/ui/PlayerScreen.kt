@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -62,6 +64,7 @@ import app.bowtie.PipHost
 import app.bowtie.core.Channel
 import app.bowtie.core.CreatedSession
 import app.bowtie.core.GuideLogic
+import app.bowtie.core.IdleWatch
 import app.bowtie.core.SessionInfoMeta
 import app.bowtie.core.SignalCopy
 import app.bowtie.core.player.PlayerEngine
@@ -98,6 +101,8 @@ fun PlayerScreen(
     val state by playerViewModel.state.collectAsStateWithLifecycle()
     val signal by playerViewModel.signal.collectAsStateWithLifecycle()
     val slowStart by playerViewModel.slowStart.collectAsStateWithLifecycle()
+    val reconnecting by playerViewModel.reconnecting.collectAsStateWithLifecycle()
+    val idlePromptMs by playerViewModel.idlePromptMs.collectAsStateWithLifecycle()
     // Only while this session is open: a failed or busy panel says enough.
     val sessionOpen = state is PlayerViewModel.State.Playing || state is PlayerViewModel.State.Stalled
     val weakNote = if (sessionOpen) SignalCopy.weakNote(signal) else null
@@ -253,6 +258,15 @@ fun PlayerScreen(
         }
     }
 
+    // "Still watching?" clock: pause state and a tick once a second.
+    LaunchedEffect(engine) {
+        while (true) {
+            delay(1_000L)
+            viewModelLatest.value.onPausedChanged(!engine.player.playWhenReady)
+            viewModelLatest.value.tickIdle()
+        }
+    }
+
     // Auto-hide overlay after 3s of idle (while playing).
     LaunchedEffect(overlayVisible, state, showQualitySheet, showSleepSheet) {
         if (!overlayVisible || showQualitySheet || showSleepSheet) return@LaunchedEffect
@@ -271,6 +285,15 @@ fun PlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            // Any touch (seen before PlayerView takes it) counts for "Still watching?".
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        viewModelLatest.value.noteActivity()
+                    }
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -307,7 +330,17 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (sleepStatus.warning) {
+        val idleLeft = idlePromptMs
+        if (idleLeft != null) {
+            SleepWarning(
+                remainingMs = idleLeft,
+                text = "${IdleWatch.PROMPT_TITLE} ${IdleWatch.promptText(idleLeft)}",
+                onKeepWatching = { playerViewModel.keepWatching() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 148.dp, start = 16.dp, end = 16.dp),
+            )
+        } else if (sleepStatus.warning) {
             SleepWarning(
                 remainingMs = sleepStatus.remainingMs ?: 0L,
                 onKeepWatching = { sleepTimer.extend() },
@@ -346,7 +379,7 @@ fun PlayerScreen(
                             text = if (state is PlayerViewModel.State.Stalled) {
                                 "Reconnecting…"
                             } else {
-                                PlayerViewModel.startingText(slowStart)
+                                PlayerViewModel.startingText(slowStart, reconnecting)
                             },
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -357,8 +390,11 @@ fun PlayerScreen(
                 }
             }
             is PlayerViewModel.State.Failed -> {
+                val failed = state as PlayerViewModel.State.Failed
                 ErrorPanel(
-                    title = (state as PlayerViewModel.State.Failed).message,
+                    title = if (failed.idleStop) IdleWatch.STOPPED_TITLE else failed.message,
+                    detail = if (failed.idleStop) failed.message else null,
+                    retryLabel = if (failed.idleStop) IdleWatch.RESUME_LABEL else "Try again",
                     onRetry = {
                         playerViewModel.play(channel)
                     },
@@ -661,6 +697,7 @@ private fun ControlChip(label: String, onClick: () -> Unit) {
 private fun ErrorPanel(
     title: String,
     detail: String? = null,
+    retryLabel: String = "Try again",
     onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -698,7 +735,7 @@ private fun ErrorPanel(
                     contentColor = BowtieColors.bg,
                 ),
             ) {
-                Text("Try again")
+                Text(retryLabel)
             }
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = onBack) {
