@@ -3,6 +3,7 @@ package dvr
 import (
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ajthom90/bowtie/server/internal/store"
@@ -12,8 +13,8 @@ import (
 const ruleHorizon = 14 * 24 * time.Hour
 
 // ApplyRules schedules every upcoming airing the series rules want that
-// isn't scheduled or recorded already (by program ID, else by channel and
-// start). An episode missed for lack of a tuner can record at a later
+// isn't scheduled or recorded already (by episode ID when the guide gives
+// one, else by channel and start; see episodeKey). An episode missed for lack of a tuner can record at a later
 // airing; one the user skipped can't. Returns how many it scheduled.
 func (s *Service) ApplyRules() int {
 	s.rulesMu.Lock() // the hourly Tick and a new rule may both apply
@@ -37,8 +38,8 @@ func (s *Service) applyRules() int {
 		if r.State == store.RecFailed && r.Failure != "skipped" {
 			continue
 		}
-		if r.ProgramID != "" {
-			taken[r.ProgramID] = true
+		if k := episodeKey(r.ProgramID); k != "" {
+			taken[k] = true
 		}
 		slots[slot{r.ChannelID, r.Start.Unix()}] = true
 	}
@@ -51,7 +52,8 @@ func (s *Service) applyRules() int {
 		}
 		for _, h := range hits {
 			k := slot{h.ChannelID, h.Start.Unix()}
-			if (h.ProgramID != "" && taken[h.ProgramID]) || slots[k] {
+			ep := episodeKey(h.ProgramID)
+			if (ep != "" && taken[ep]) || slots[k] {
 				continue
 			}
 			ch, err := s.deps.Store.ChannelByID(h.ChannelID)
@@ -67,13 +69,27 @@ func (s *Service) applyRules() int {
 				continue
 			}
 			n++
-			if h.ProgramID != "" {
-				taken[h.ProgramID] = true
+			if ep != "" {
+				taken[ep] = true
 			}
 			slots[k] = true
 		}
 	}
 	return n
+}
+
+// episodeKey returns the program ID when it names one episode or movie, so
+// that a rule records it once however often it airs, or "" when it doesn't.
+// Schedules Direct (and XMLTV dd_progid) IDs start with EP for an episode and
+// MV for a movie; shows without episode data (news, talk shows) get a
+// series-level SH ID that every airing shares, and SP sports IDs aren't
+// reliably per event. Airings without an episode key are de-duplicated by
+// channel and start only, so a daily newscast records every day.
+func episodeKey(programID string) string {
+	if strings.HasPrefix(programID, "EP") || strings.HasPrefix(programID, "MV") {
+		return programID
+	}
+	return ""
 }
 
 // ReconcileRule removes only future, unstarted recordings that no longer match.
