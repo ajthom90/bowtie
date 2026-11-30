@@ -56,6 +56,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Live TV: no more frozen picture after a bad timestamp or a short
+  dropout.** A single corrupt timestamp in a weak broadcast used to freeze
+  the picture for as long as the timestamp was off (up to several seconds)
+  and push live further behind; ad-break timestamp jumps and short signal
+  dropouts did the same on a smaller scale. Bowtie now closes these jumps on
+  every video and audio track alike, so the picture keeps moving, the audio
+  stays in sync, and a dropout is skipped instead of replayed as a still
+  frame.
 - **"All tuners in use" while no one is watching.** After you left or
   changed a channel, its tuner stayed held for about a minute, so flipping
   through channels or a recording starting just then could fail with "all

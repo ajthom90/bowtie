@@ -5,12 +5,9 @@ timeline:
   - {at: 10s, fault: stall, for: 9s}
   - {at: 35s, fault: stall, for: 12s}
 expect:
-  xfail: "the holes are filled with duplicated frames instead of skipped (fixed in Task 6)"
-  xfailOn: "timeline excess"
   minSegmentsAfterFault: 3
   maxTailGapSeconds: 12
-  # noFetchErrors: true returns in Task 6: before the fix FFmpeg writes
-  # AAC segments without packets (the audio side of the known gap).
+  noFetchErrors: true
   sessionSurvives: true
   sequenceMonotonic: true
   maxFfmpegRestarts: 0
