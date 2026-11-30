@@ -1,0 +1,436 @@
+' Grid guide. On show: GET /guide for 12 hours from the current half hour,
+' rows favorites first (bowtie.guideGrid.rows), drawn by the system
+' TimeGrid (channels down, time across). OK (programSelected) or * on a
+' program opens a dialog from bowtie.guideGrid.options: Watch now (on air,
+' a tuner free) → selectedChannel → AppScene plays it and comes back here;
+' Record → POST /recordings by the program's exact start (409 → Not enough
+' tuners + Record anyway); Record series → POST /recording-rules. A program
+' that was just scheduled gets its ● mark at once; a 5-minute refresh (and
+' every show) brings the server's marks. Back returns Home.
+
+import "pkg:/source/lib/BowtieClient.bs"
+import "pkg:/source/lib/GuideGrid.bs"
+import "pkg:/source/lib/Recordings.bs"
+
+sub init()
+    m.grid = m.top.findNode("grid")
+    m.loadingGroup = m.top.findNode("loadingGroup")
+    m.loadingSpinner = m.top.findNode("loadingSpinner")
+    m.messageGroup = m.top.findNode("messageGroup")
+    m.messageLabel = m.top.findNode("messageLabel")
+    m.retryButton = m.top.findNode("retryButton")
+    m.refreshTimer = m.top.findNode("refreshTimer")
+
+    m.observing = false
+    m.loadSeq = 0
+    m.pendingGuideId = ""
+    ' Guide rows (bowtie.guideGrid.rows), in grid order.
+    m.rows = []
+    ' Where the window starts (seconds since epoch).
+    m.windowStart = 0
+    ' Dialog: mode ("program" | "conflict" | "info"), its menu, and the
+    ' row + program it acts on (captured when it opens).
+    m.dialog = invalid
+    m.dialogMode = ""
+    m.menu = []
+    m.optionsRowIndex = -1
+    m.optionsProgramIndex = -1
+    ' In-flight createRecording / createRecordingRule:
+    ' {id, rowIndex, programIndex, series}.
+    m.pendingRecord = invalid
+    m.recSeq = 0
+
+    m.grid.observeField("programSelected", "onProgramSelected")
+    m.retryButton.observeField("buttonSelected", "onRetry")
+    m.refreshTimer.observeField("fire", "onRefreshTimer")
+    m.top.observeField("visible", "onVisible")
+end sub
+
+sub onVisible()
+    if m.top.visible = true
+        m.top.closed = false
+        m.top.selectedChannel = invalid
+        observeApi()
+        m.refreshTimer.control = "start"
+        loadGuide(true)
+    else
+        m.refreshTimer.control = "stop"
+        closeDialog()
+        m.pendingGuideId = ""
+        m.pendingRecord = invalid
+        unobserveApi()
+        setLoading(false)
+    end if
+end sub
+
+sub observeApi()
+    task = m.top.apiTask
+    if task = invalid or m.observing then return
+    task.observeFieldScoped("response", "onApiResponse")
+    m.observing = true
+end sub
+
+sub unobserveApi()
+    task = m.top.apiTask
+    if task <> invalid and m.observing then task.unobserveFieldScoped("response")
+    m.observing = false
+end sub
+
+sub onRefreshTimer()
+    ' Not while a dialog is up: rebuilding the grid would move focus under it.
+    if m.dialog <> invalid or m.pendingGuideId <> "" then return
+    loadGuide(false)
+end sub
+
+sub onRetry()
+    loadGuide(true)
+end sub
+
+' GET /guide for the window. showSpinner: first load (a timed refresh keeps
+' the grid on screen until the new one arrives).
+sub loadGuide(showSpinner as boolean)
+    task = m.top.apiTask
+    if task = invalid then return
+    m.loadSeq = m.loadSeq + 1
+    m.pendingGuideId = "guide-grid-" + m.loadSeq.toStr()
+    m.windowStart = bowtie.guideGrid.windowStartSecs(nowAsSeconds())
+    stopSecs = m.windowStart + bowtie.guideGrid.windowHours() * 3600
+    if showSpinner then showLoading()
+    task.request = {
+        id: m.pendingGuideId
+        kind: "guide"
+        params: { start: isoFromSeconds(m.windowStart), stop: isoFromSeconds(stopSecs) }
+    }
+end sub
+
+sub onApiResponse()
+    task = m.top.apiTask
+    if task = invalid or m.top.visible <> true then return
+    resp = task.response
+    if resp = invalid then return
+    if resp.id = m.pendingGuideId and m.pendingGuideId <> ""
+        handleGuideResponse(resp)
+        return
+    end if
+    if m.pendingRecord <> invalid and resp.id = m.pendingRecord.id
+        if m.pendingRecord.series = true
+            handleSeriesResponse(resp)
+        else
+            handleRecordResponse(resp)
+        end if
+    end if
+end sub
+
+sub handleGuideResponse(resp as object)
+    m.pendingGuideId = ""
+    if resp.ok <> true
+        ' A timed refresh that fails keeps the grid already shown.
+        if m.grid.visible = true then return
+        showMessage(bowtie.client.viewerMessage(resp.error, "Couldn't load the guide."), true)
+        return
+    end if
+    m.rows = bowtie.guideGrid.rows(resp.data)
+    if m.rows.count() = 0
+        showMessage("No guide yet. Ask your admin to set up a guide source.", true)
+        return
+    end if
+    focusRow = m.grid.channelFocused
+    wasShown = m.grid.visible
+    renderGrid()
+    setLoading(false)
+    m.messageGroup.visible = false
+    m.grid.visible = true
+    if wasShown = true and focusRow <> invalid and focusRow >= 0 and focusRow < m.rows.count()
+        m.grid.jumpToChannel = focusRow
+    end if
+    if m.dialog = invalid then m.grid.setFocus(true)
+end sub
+
+' TimeGrid content: one ContentNode per channel (title = its label), its
+' children the programs (title, playStart, playDuration).
+sub renderGrid()
+    root = CreateObject("roSGNode", "ContentNode")
+    for each row in m.rows
+        ch = root.createChild("ContentNode")
+        ch.title = bowtie.guideGrid.channelLabel(row)
+        for each p in row.programs
+            if p <> invalid and p.start <> invalid and p.stop <> invalid
+                startSecs = isoToSeconds(p.start)
+                stopSecs = isoToSeconds(p.stop)
+                if stopSecs > startSecs
+                    item = ch.createChild("ContentNode")
+                    item.title = bowtie.guideGrid.blockTitle(p)
+                    item.playStart = startSecs
+                    item.playDuration = stopSecs - startSecs
+                end if
+            end if
+        end for
+    end for
+    m.grid.contentStartTime = m.windowStart
+    m.grid.content = root
+end sub
+
+' The program index the grid reports is its child index, which skips the
+' programs renderGrid dropped (no start/stop); map it back.
+function programAt(rowIndex as integer, childIndex as integer) as dynamic
+    if rowIndex < 0 or rowIndex >= m.rows.count() then return invalid
+    n = -1
+    for each p in m.rows[rowIndex].programs
+        if p <> invalid and p.start <> invalid and p.stop <> invalid and isoToSeconds(p.stop) > isoToSeconds(p.start)
+            n = n + 1
+            if n = childIndex then return p
+        end if
+    end for
+    return invalid
+end function
+
+sub onProgramSelected()
+    openProgramDialog(m.grid.channelFocused, m.grid.programSelected)
+end sub
+
+function onKeyEvent(key as string, press as boolean) as boolean
+    if press <> true then return false
+    if key = "back"
+        m.top.closed = true
+        return true
+    end if
+    if key = "options" and m.grid.visible = true and m.grid.hasFocus()
+        return openProgramDialog(m.grid.channelFocused, m.grid.programFocused)
+    end if
+    return false
+end function
+
+function openProgramDialog(rowIndex as dynamic, programIndex as dynamic) as boolean
+    if rowIndex = invalid or programIndex = invalid then return false
+    program = programAt(rowIndex, programIndex)
+    if program = invalid then return false
+    opts = bowtie.guideGrid.options(m.rows[rowIndex], program, isoNow(), localUtcOffset())
+    m.optionsRowIndex = rowIndex
+    m.optionsProgramIndex = programIndex
+    m.menu = opts.buttons
+    showDialog("program", opts.title, opts.lines, bowtie.recordings.buttonLabels(opts.buttons))
+    return true
+end function
+
+sub onDialogButton()
+    if m.dialog = invalid then return
+    idx = m.dialog.buttonSelected
+    mode = m.dialogMode
+    menu = m.menu
+    closeDialog()
+    m.grid.setFocus(true)
+    if mode = "program"
+        choice = bowtie.recordings.buttonId(menu, idx)
+        if choice = "watch"
+            watch(m.optionsRowIndex)
+        else if choice = "record"
+            sendRecord(m.optionsRowIndex, m.optionsProgramIndex, false)
+        else if choice = "series"
+            sendSeries(m.optionsRowIndex, m.optionsProgramIndex)
+        end if
+    else if mode = "conflict"
+        ' Record anyway: lower priority; earlier recordings keep their tuners.
+        if idx = 0 then sendRecord(m.optionsRowIndex, m.optionsProgramIndex, true)
+    end if
+end sub
+
+' Play this row's channel; the player zaps through the joinable rows.
+sub watch(rowIndex as integer)
+    if rowIndex < 0 or rowIndex >= m.rows.count() then return
+    row = m.rows[rowIndex]
+    channels = bowtie.guideGrid.playerChannels(m.rows)
+    idx = bowtie.guideGrid.indexOfChannel(channels, row.channelId)
+    if idx < 0 then return
+    ch = channels[idx]
+    m.top.selectedChannel = {
+        id: ch.id
+        guideNumber: ch.guideNumber
+        name: ch.name
+        index: idx
+        channels: channels
+        guide: bowtie.guideGrid.byId(m.rows)
+    }
+end sub
+
+sub sendRecord(rowIndex as integer, programIndex as integer, force as boolean)
+    task = m.top.apiTask
+    program = programAt(rowIndex, programIndex)
+    if task = invalid or program = invalid then return
+    m.recSeq = m.recSeq + 1
+    reqId = "guide-record-" + m.recSeq.toStr()
+    m.pendingRecord = { id: reqId, rowIndex: rowIndex, programIndex: programIndex, series: false }
+    task.request = {
+        id: reqId
+        kind: "createRecording"
+        params: { channelId: m.rows[rowIndex].channelId, programStart: program.start, force: force }
+    }
+end sub
+
+sub sendSeries(rowIndex as integer, programIndex as integer)
+    task = m.top.apiTask
+    program = programAt(rowIndex, programIndex)
+    if task = invalid or program = invalid then return
+    m.recSeq = m.recSeq + 1
+    reqId = "guide-series-" + m.recSeq.toStr()
+    m.pendingRecord = { id: reqId, rowIndex: rowIndex, programIndex: programIndex, series: true }
+    task.request = {
+        id: reqId
+        kind: "createRecordingRule"
+        params: { channelId: m.rows[rowIndex].channelId, programStart: program.start }
+    }
+end sub
+
+sub handleRecordResponse(resp as object)
+    pending = m.pendingRecord
+    m.pendingRecord = invalid
+    if resp.ok = true
+        rec = invalid
+        if resp.data <> invalid then rec = resp.data.recording
+        program = programAt(pending.rowIndex, pending.programIndex)
+        if program <> invalid
+            state = "scheduled"
+            recId = invalid
+            if rec <> invalid
+                recId = rec.id
+                if rec.state <> invalid then state = rec.state
+            end if
+            program.recording = { id: recId, state: state }
+            markBlock(pending.rowIndex, pending.programIndex, program)
+        end if
+        showDialog("info", "Recording scheduled", bowtie.recordings.scheduledMessage(resp.data), ["OK"])
+        return
+    end if
+
+    err = resp.error
+    code = 0
+    if err <> invalid and err.code <> invalid then code = err.code
+    if code = 409
+        m.optionsRowIndex = pending.rowIndex
+        m.optionsProgramIndex = pending.programIndex
+        showDialog("conflict", "Not enough tuners", bowtie.recordings.conflictMessage(err, localUtcOffset()), ["Record anyway", "Cancel"])
+        return
+    end if
+    msg = bowtie.client.viewerMessage(err, "Couldn't schedule the recording.")
+    if code = 404
+        msg = "That program isn't in the guide anymore."
+    else if code = 503
+        msg = "Recording isn't available on this server."
+    end if
+    showDialog("info", "Can't record", [msg], ["OK"])
+end sub
+
+sub handleSeriesResponse(resp as object)
+    m.pendingRecord = invalid
+    if resp.ok = true
+        showDialog("info", "Recording series", bowtie.recordings.seriesScheduledMessage(resp.data), ["OK"])
+        ' The rule schedules other airings too: bring their marks now.
+        loadGuide(false)
+        return
+    end if
+    showDialog("info", "Can't record series", [bowtie.recordings.seriesErrorText(resp.error)], ["OK"])
+end sub
+
+' Re-title one block in place (no rebuild: focus stays where it is).
+sub markBlock(rowIndex as integer, programIndex as integer, program as object)
+    root = m.grid.content
+    if root = invalid then return
+    ch = root.getChild(rowIndex)
+    if ch = invalid then return
+    item = ch.getChild(programIndex)
+    if item <> invalid then item.title = bowtie.guideGrid.blockTitle(program)
+end sub
+
+sub showDialog(mode as string, title as string, message as object, buttons as object)
+    closeDialog()
+    m.dialogMode = mode
+    dialog = CreateObject("roSGNode", "StandardMessageDialog")
+    dialog.title = title
+    dialog.message = message
+    dialog.buttons = buttons
+    dialog.observeField("buttonSelected", "onDialogButton")
+    dialog.observeField("wasClosed", "onDialogClosed")
+    m.dialog = dialog
+    scene = m.top.getScene()
+    if scene <> invalid then scene.dialog = dialog
+end sub
+
+sub onDialogClosed()
+    m.dialog = invalid
+    m.dialogMode = ""
+    if m.top.visible = true and m.grid.visible = true then m.grid.setFocus(true)
+end sub
+
+sub closeDialog()
+    if m.dialog <> invalid
+        m.dialog.unobserveField("buttonSelected")
+        m.dialog.unobserveField("wasClosed")
+        m.dialog = invalid
+    end if
+    m.dialogMode = ""
+    scene = m.top.getScene()
+    if scene <> invalid and scene.dialog <> invalid
+        scene.dialog.close = true
+        scene.dialog = invalid
+    end if
+end sub
+
+sub showLoading()
+    setLoading(true)
+    m.messageGroup.visible = false
+    m.grid.visible = false
+    ' Focus on the scene itself so Back still reaches onKeyEvent.
+    m.top.setFocus(true)
+end sub
+
+sub showMessage(text as string, retry as boolean)
+    setLoading(false)
+    m.grid.visible = false
+    m.messageLabel.text = text
+    m.retryButton.visible = retry
+    m.messageGroup.visible = true
+    if retry
+        m.retryButton.setFocus(true)
+    else
+        m.top.setFocus(true)
+    end if
+end sub
+
+sub setLoading(on as boolean)
+    m.loadingGroup.visible = on
+    if on
+        m.loadingSpinner.control = "start"
+    else
+        m.loadingSpinner.control = "stop"
+    end if
+end sub
+
+' Local = UTC + this. GetTimeZoneOffset is minutes from local to UTC (CDT → 300).
+function localUtcOffset() as integer
+    dt = CreateObject("roDateTime")
+    return -dt.GetTimeZoneOffset() * 60
+end function
+
+function isoNow() as string
+    dt = CreateObject("roDateTime")
+    dt.Mark()
+    return dt.ToISOString()
+end function
+
+function isoFromSeconds(secs as integer) as string
+    dt = CreateObject("roDateTime")
+    dt.FromSeconds(secs)
+    return dt.ToISOString()
+end function
+
+function isoToSeconds(iso as string) as integer
+    if iso = invalid or iso = "" then return 0
+    dt = CreateObject("roDateTime")
+    dt.FromISO8601String(iso)
+    return dt.AsSeconds()
+end function
+
+function nowAsSeconds() as integer
+    dt = CreateObject("roDateTime")
+    dt.Mark()
+    return dt.AsSeconds()
+end function
