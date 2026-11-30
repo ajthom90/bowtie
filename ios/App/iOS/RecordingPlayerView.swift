@@ -5,8 +5,6 @@ import BowtieKit
 /// Full-screen VOD player for a recording: AVKit transport with full scrubbing,
 /// plus auto-hiding Bowtie chrome (title + Done) and Skip ad in commercial breaks.
 struct RecordingPlayerView: View {
-    let model: RecordingsModel
-
     @State private var controller: RecordingPlayerController
     @State private var showChrome = true
     @State private var hideChromeTask: Task<Void, Never>?
@@ -19,8 +17,12 @@ struct RecordingPlayerView: View {
     private static let menuOpenDelay: Duration = .seconds(20)
 
     init(playback: RecordingsModel.Playback, model: RecordingsModel) {
-        self.model = model
         _controller = State(initialValue: RecordingPlayerController(playback: playback, model: model))
+    }
+
+    /// A downloaded recording: plays the file and saves the position with `savePosition`.
+    init(playback: RecordingsModel.Playback, savePosition: @escaping @MainActor (Int64, Double) -> Void) {
+        _controller = State(initialValue: RecordingPlayerController(playback: playback, savePosition: savePosition))
     }
 
     var body: some View {

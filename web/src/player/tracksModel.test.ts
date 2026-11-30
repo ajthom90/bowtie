@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { audioTrackLabel, loadTrackPrefs, pickAudioIndex, saveTrackPrefs } from './tracksModel'
+import {
+  audioTrackLabel,
+  inbandCaptionTracks,
+  loadTrackPrefs,
+  pickAudioIndex,
+  saveTrackPrefs,
+  setInbandCaptions,
+} from './tracksModel'
 
 function memStorage(): Storage {
   const m = new Map<string, string>()
@@ -36,5 +43,20 @@ describe('tracksModel', () => {
     const throwing = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('denied') } } as unknown as Storage
     expect(loadTrackPrefs(throwing)).toEqual({ audioLang: null, captions: null })
     expect(() => saveTrackPrefs({ audioLang: 'en', captions: false }, throwing)).not.toThrow()
+  })
+  it('finds and toggles only the in-video caption tracks', () => {
+    const cc = { kind: 'captions', mode: 'hidden' }
+    const vtt = { kind: 'subtitles', mode: 'disabled' }
+    const meta = { kind: 'metadata', mode: 'hidden' }
+    const list = [vtt, cc, meta]
+    expect(inbandCaptionTracks(list)).toEqual([cc])
+    expect(setInbandCaptions(list, true)).toBe(1)
+    expect(cc.mode).toBe('showing')
+    expect(setInbandCaptions(list, false)).toBe(1)
+    expect(cc.mode).toBe('disabled')
+    expect(vtt.mode).toBe('disabled')
+    expect(meta.mode).toBe('hidden')
+    expect(setInbandCaptions([vtt, meta], true)).toBe(0)
+    expect(vtt.mode).toBe('disabled')
   })
 })

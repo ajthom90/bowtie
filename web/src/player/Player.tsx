@@ -17,7 +17,14 @@ import { IDLE_PROMPT_TITLE, IDLE_STOPPED, idlePromptText } from './idleModel'
 import { RECONNECTING, createRecoveryPolicy, type FailureKind } from './recoveryModel'
 import { useIdleWatch } from './useIdleWatch'
 import { QUALITY_HINT, QualitySheet, useIsNarrow } from './QualitySheet'
-import { audioTrackLabel, loadTrackPrefs, pickAudioIndex, saveTrackPrefs } from './tracksModel'
+import {
+  audioTrackLabel,
+  inbandCaptionTracks,
+  loadTrackPrefs,
+  pickAudioIndex,
+  saveTrackPrefs,
+  setInbandCaptions,
+} from './tracksModel'
 import { SeekBar } from './SeekBar'
 import { bestEffortDelete, streamTokenFromPlaylist } from './sessionStop'
 import { createSessionAttempt, type SessionAttempt, type SessionHandle } from './sessionLifecycle'
@@ -180,6 +187,8 @@ export function Player({ target, onBack }: Props) {
   const [audioIdx, setAudioIdx] = useState(0)
   const [hasCaptions, setHasCaptions] = useState(false)
   const [captionsOn, setCaptionsOn] = useState(false)
+  // Stops watching the video element for in-video caption tracks.
+  const captionsCleanupRef = useRef<(() => void) | null>(null)
   const [playingHeight, setPlayingHeight] = useState<number | null>(null)
   const isNarrow = useIsNarrow(640)
 
@@ -215,6 +224,8 @@ export function Player({ target, onBack }: Props) {
       hlsRef.current.destroy()
       hlsRef.current = null
     }
+    captionsCleanupRef.current?.()
+    captionsCleanupRef.current = null
     setAudioTracks([])
     setHasCaptions(false)
     setCaptionsOn(false)
@@ -281,6 +292,28 @@ export function Player({ target, onBack }: Props) {
     if (!video) return
 
     destroyHls()
+
+    // Live captions ride in the video (CEA-608): the track appears on the
+    // video element once the first caption is decoded (hls.js) or the
+    // stream is parsed (Safari). Apply the saved choice when it does.
+    // A new track fires addtrack on textTracks; hls.js reusing the track an
+    // earlier session left on this element fires it on the video instead.
+    const textTracks = video.textTracks
+    const onCaptionTrack = () => {
+      // A WebVTT rendition goes through hls.subtitleTrack; don't show both.
+      if ((hlsRef.current?.subtitleTracks.length ?? 0) > 0) return
+      const on = loadTrackPrefs().captions === true
+      if (setInbandCaptions(textTracks, on) > 0) {
+        setHasCaptions(true)
+        setCaptionsOn(on)
+      }
+    }
+    textTracks.addEventListener('addtrack', onCaptionTrack)
+    video.addEventListener('addtrack', onCaptionTrack)
+    captionsCleanupRef.current = () => {
+      textTracks.removeEventListener('addtrack', onCaptionTrack)
+      video.removeEventListener('addtrack', onCaptionTrack)
+    }
 
     if (Hls.isSupported()) {
       const hls = new Hls({
@@ -352,9 +385,19 @@ export function Player({ target, onBack }: Props) {
 
   const onToggleCaptions = useCallback(() => {
     const hls = hlsRef.current
-    if (!hls) return
-    const next = hls.subtitleTrack < 0
-    hls.subtitleTrack = next ? 0 : -1
+    const video = videoRef.current
+    let next: boolean
+    if (hls && hls.subtitleTracks.length > 0) {
+      // WebVTT rendition
+      next = hls.subtitleTrack < 0
+      hls.subtitleTrack = next ? 0 : -1
+    } else if (video) {
+      // CEA-608 in the video
+      next = !inbandCaptionTracks(video.textTracks).some((t) => t.mode === 'showing')
+      setInbandCaptions(video.textTracks, next)
+    } else {
+      return
+    }
     setCaptionsOn(next)
     saveTrackPrefs({ ...loadTrackPrefs(), captions: next })
   }, [])

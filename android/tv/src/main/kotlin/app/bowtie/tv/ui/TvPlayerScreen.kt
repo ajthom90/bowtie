@@ -45,6 +45,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
@@ -57,6 +60,7 @@ import app.bowtie.core.SessionInfoMeta
 import app.bowtie.core.SignalCopy
 import app.bowtie.core.IdleWatch
 import app.bowtie.core.SleepTimer
+import app.bowtie.core.player.LiveBackgroundGuard
 import app.bowtie.core.player.PlayerEngine
 import app.bowtie.core.player.TrackPrefsStore
 import app.bowtie.core.player.nextAudio
@@ -255,6 +259,32 @@ fun TvPlayerScreen(
 
     DisposableEffect(engine) {
         onDispose { engine.release() }
+    }
+
+    // Home / another app on top: stop playback and free the tuner, then start
+    // the same channel again on return. Fire TV and Google TV require that no
+    // audio keeps playing after Home.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, engine) {
+        val guard = LiveBackgroundGuard(
+            currentChannel = { viewModelLatest.value.currentChannel.value },
+            stopMedia = {
+                activeViewerId = null
+                engine.stopAndClear()
+            },
+            endSession = { viewModelLatest.value.stop() },
+            resume = { viewModelLatest.value.play(it) },
+        )
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP ->
+                    guard.onStop(inPictureInPicture = false)
+                Lifecycle.Event.ON_START -> guard.onStart()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Request focus on entry.

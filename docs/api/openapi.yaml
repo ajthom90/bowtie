@@ -49,6 +49,31 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: |
+            Too many failed sign-ins from this client (20 in 15 minutes) or
+            for this username (10 in 15 minutes). Retry-After gives the
+            seconds to wait.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: |
+            Too many sign-ins are being checked at once. Retry-After gives
+            the seconds to wait.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/auth/refresh:
     post:
       summary: Rotate a refresh token and issue a new token pair
@@ -227,10 +252,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [deviceName]
+                required: [deviceName, requestIp, requestedAt, ageSeconds, sameIp]
                 properties:
                   deviceName:
                     type: string
+                    description: The name the device gave itself (not verified).
+                  requestIp:
+                    type: string
+                    description: Address the sign-in was started from.
+                  requestedAt:
+                    type: string
+                    format: date-time
+                  ageSeconds:
+                    type: integer
+                    description: Seconds since the device started the sign-in.
+                  sameIp:
+                    type: boolean
+                    description: >-
+                      Whether the device asked from the same address as the
+                      caller (behind a reverse proxy this is usually true).
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -262,6 +302,10 @@ paths:
   /api/v1/me/password:
     post:
       summary: Change the current user's password
+      description: >-
+        Ends every session of the account (all refresh tokens are deleted and
+        access tokens already issued stop working) and returns a fresh token
+        pair for the device that made the change, so it stays signed in.
       operationId: changePassword
       tags: [auth]
       security:
@@ -273,8 +317,12 @@ paths:
             schema:
               $ref: '#/components/schemas/ChangePasswordRequest'
       responses:
-        '204':
-          description: Password updated
+        '200':
+          description: Password updated; new token pair for this device
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -285,6 +333,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/me/sessions:
+    get:
+      summary: List the current user's signed-in devices
+      description: >-
+        One entry per signed-in device (refresh-token session), most recently
+        active first. Expired sessions are left out.
+      operationId: listMySessions
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Signed-in devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeviceSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/me/sessions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Sign out one of the current user's devices
+      description: >-
+        Deletes the session's refresh token; access tokens issued to it stop
+        working at once. Signing out the caller's own session is allowed.
+      operationId: deleteMySession
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Signed out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/me/sessions/sign-out-others:
+    post:
+      summary: Sign out every other device
+      description: >-
+        Ends every session of the account except the caller's. All access
+        tokens stop working, including the caller's, so the response carries
+        a new access token. The caller keeps its refresh token, unless its
+        session could not be identified (an access token from before sessions
+        were tracked): then it was ended too and refreshToken is a new one.
+      operationId: signOutOtherSessions
+      tags: [auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Other devices signed out
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken, user]
+                properties:
+                  accessToken:
+                    type: string
+                  refreshToken:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/me/favorites/{channelId}:
     parameters:
       - name: channelId
@@ -941,6 +1063,147 @@ paths:
                 $ref: '#/components/schemas/Error'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/recordings/{id}/download:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      summary: Prepare a ready recording as one MP4 for offline viewing
+      description: |
+        Starts remuxing the recording (H.264 video and its first AAC track, no
+        re-encode) into an MP4 if it isn't prepared yet, and reports where that
+        stands. Call again every couple of seconds until `state` is `ready`.
+        After a `failed` answer the next call tries again. Same access checks
+        as `/play`. Prepared copies nobody fetches for 3 days are deleted.
+      operationId: prepareRecordingDownload
+      tags: [dvr]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quality:
+                  type: string
+                  enum: [original]
+                  default: original
+      responses:
+        '200':
+          description: The download's state; `ready` carries a token-signed URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, quality]
+                properties:
+                  state:
+                    type: string
+                    enum: [preparing, ready, failed]
+                  quality:
+                    type: string
+                  progress:
+                    type: number
+                    description: 0..1 while preparing
+                  url:
+                    type: string
+                    description: GET this for the MP4 (ready; valid 12 h)
+                  sizeBytes:
+                    type: integer
+                    format: int64
+                  fileName:
+                    type: string
+                    description: A readable file name for saving
+                  durationSec:
+                    type: integer
+                  positionSec:
+                    type: integer
+                    description: The caller's resume position
+                  error:
+                    type: string
+                    description: Why preparing failed (failed)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Parental controls block this recording (`code` is `parental`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Not ready to play yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Downloads (or the DVR) aren't available on this server
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '507':
+          description: Not enough free disk on the server to prepare the copy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/recordings/{id}/download/{file}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: file
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [original.mp4]
+      - name: token
+        in: query
+        required: true
+        schema:
+          type: string
+    get:
+      summary: A prepared recording download (token from POST /download; no bearer)
+      description: Supports Range requests, so interrupted downloads resume.
+      operationId: getRecordingDownload
+      tags: [dvr]
+      responses:
+        '200':
+          description: The MP4 (`Content-Disposition` attachment with a readable name)
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Part of the MP4 (Range request)
+        '403':
+          description: Missing or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Recording gone, or the copy isn't prepared (POST /download again)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/me/feed:
     post:
       summary: Create (or rotate) the caller's IPTV feed key
@@ -1898,6 +2161,10 @@ paths:
           type: string
     delete:
       summary: Stop a viewer (Bearer JWT or valid stream token)
+      description: |
+        A stream token must be the viewer's own. A Bearer JWT must belong to
+        the user who started the viewer, or to an admin; anyone else gets
+        403. Stopping a viewer that no longer exists is a 204.
       operationId: deleteSession
       tags: [stream]
       parameters:
@@ -1912,6 +2179,8 @@ paths:
           description: Viewer stopped (idempotent)
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/sessions/{viewerId}/heartbeat:
     parameters:
       - name: viewerId
@@ -1925,7 +2194,8 @@ paths:
         Touches the viewer's last-seen timestamp so the reaper does not drop
         idle clients (viewerIdleTimeout is 90s). Clients SHOULD send the stream
         token (query param) rather than Bearer — the stream token never rotates
-        mid-session and avoids racing access-token refresh. Auth mirrors DELETE.
+        mid-session and avoids racing access-token refresh. Auth mirrors DELETE:
+        a Bearer JWT must be the viewer owner's or an admin's (else 403).
       operationId: heartbeatSession
       tags: [stream]
       parameters:
@@ -1982,6 +2252,8 @@ paths:
           description: Viewer touched (no `signal=1`)
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/sessions/{viewerId}/timeline:
@@ -2252,6 +2524,34 @@ components:
           enum: [streams, tuners]
         limit:
           type: integer
+    DeviceSession:
+      type: object
+      required: [id, name, client, ip, signedInAt, lastActiveAt, current]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: >-
+            The device's own name (quick sign-in or login deviceName), else a
+            summary of its User-Agent such as "Chrome on Mac"; may be empty.
+        client:
+          type: string
+          description: Summary of the User-Agent, such as "Chrome on Mac"; may be empty.
+        ip:
+          type: string
+          description: Address of the last sign-in or refresh.
+        signedInAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastActiveAt:
+          type: string
+          format: date-time
+          nullable: true
+        current:
+          type: boolean
+          description: Whether this is the device making the request.
     LoginRequest:
       type: object
       required: [username, password]
@@ -2261,6 +2561,12 @@ components:
         password:
           type: string
           format: password
+        deviceName:
+          type: string
+          maxLength: 60
+          description: >-
+            Optional name for this device in the user's list of signed-in
+            devices. By default the device is named after its User-Agent.
     RefreshRequest:
       type: object
       required: [refreshToken]
@@ -2277,6 +2583,7 @@ components:
         newPassword:
           type: string
           format: password
+          minLength: 8
     TokenResponse:
       type: object
       required: [accessToken, refreshToken, user]
@@ -2296,6 +2603,7 @@ components:
         password:
           type: string
           format: password
+          minLength: 8
         role:
           type: string
           enum: [admin, viewer]
@@ -2351,6 +2659,7 @@ components:
         password:
           type: string
           format: password
+          minLength: 8
           description: If set, replaces the user's password
         allowedChannelIds:
           type: array
@@ -3232,7 +3541,8 @@ components:
       required: [error, sessions]
       description: |
         Returned when no tuner is free. For non-admin callers, `sessions`
-        includes only sessions on enabled channels; admins see all sessions.
+        includes only sessions on enabled channels, and each viewer's `id` is
+        empty (names only); admins see all sessions with viewer IDs.
       properties:
         error:
           type: string

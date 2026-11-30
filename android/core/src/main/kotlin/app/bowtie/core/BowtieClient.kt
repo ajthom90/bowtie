@@ -126,18 +126,15 @@ class BowtieClient(
 
     /**
      * Rotate the stored refresh token into a live session.
-     * Throws [BowtieError.Unauthorized] when absent or rotation fails.
+     * Throws [BowtieError.Unauthorized] when there is no stored token or the
+     * server refuses it (the token is then cleared). Any other failure
+     * (no connection, timeout, 5xx, a proxy error page) throws
+     * [BowtieError.Network] or [BowtieError.Server] and keeps the stored token,
+     * so a server reboot or flaky Wi-Fi doesn't sign the user out.
      */
     suspend fun bootstrapFromStoredToken(): User = withContext(Dispatchers.IO) {
         val rt = store.loadRefreshToken() ?: throw BowtieError.Unauthorized
-        try {
-            performRefresh(rt)
-        } catch (_: BowtieError.Unauthorized) {
-            throw BowtieError.Unauthorized
-        } catch (_: BowtieError) {
-            clearSessionKeepServer()
-            throw BowtieError.Unauthorized
-        }
+        performRefresh(rt)
         _currentUser.value ?: throw BowtieError.Unauthorized
     }
 
@@ -159,14 +156,23 @@ class BowtieClient(
         clearSessionKeepServer()
     }
 
+    /**
+     * Change the signed-in user's password. The server ends every session of
+     * the account and returns a fresh token pair for this device, which is
+     * applied so this device stays signed in. (Older servers reply 204 and
+     * keep existing sessions; nothing to apply then.)
+     */
     suspend fun changePassword(current: String, new: String): Unit = withContext(Dispatchers.IO) {
-        authed(
+        val body = authed(
             method = "POST",
             path = "/api/v1/me/password",
             bodyJson = BowtieJson.encodeToString(
                 ChangePasswordRequest(currentPassword = current, newPassword = new),
             ),
         )
+        if (body.isNotBlank()) {
+            applyTokens(BowtieJson.decodeFromString<TokenPair>(body))
+        }
     }
 
     suspend fun channels(): List<Channel> = withContext(Dispatchers.IO) {
@@ -375,6 +381,17 @@ class BowtieClient(
         BowtieJson.decodeFromString(authed("POST", "/api/v1/recordings/$id/play"))
     }
 
+    /** Prepare (or report on) a ready recording's MP4 for offline viewing; call again until ready. */
+    suspend fun prepareRecordingDownload(id: Long): RecordingDownload = withContext(Dispatchers.IO) {
+        BowtieJson.decodeFromString(
+            authed(
+                method = "POST",
+                path = "/api/v1/recordings/$id/download",
+                bodyJson = BowtieJson.encodeToString(DownloadRequest()),
+            ),
+        )
+    }
+
     suspend fun saveRecordingPosition(id: Long, positionSec: Int): Unit = withContext(Dispatchers.IO) {
         authed(
             method = "PUT",
@@ -426,19 +443,11 @@ class BowtieClient(
             if (store.loadRefreshToken() == null) {
                 throw BowtieError.Unauthorized
             }
-            try {
-                val rt = store.loadRefreshToken()
-                    ?: throw BowtieError.Unauthorized
-                performRefresh(rt)
-            } catch (e: BowtieError.Unauthorized) {
-                throw e
-            } catch (_: BowtieError) {
-                clearSessionKeepServer()
-                throw BowtieError.Unauthorized
-            } catch (_: Exception) {
-                clearSessionKeepServer()
-                throw BowtieError.Unauthorized
-            }
+            val rt = store.loadRefreshToken()
+                ?: throw BowtieError.Unauthorized
+            // Only a server refusal (Unauthorized) clears the session; a
+            // network or server error keeps the token for the next try.
+            performRefresh(rt)
         }
     }
 
@@ -451,9 +460,14 @@ class BowtieClient(
         try {
             okHttp.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
+                if (response.code == 401) {
+                    // The server refused the token: it is expired, revoked or reused.
                     clearSessionKeepServer()
                     throw BowtieError.Unauthorized
+                }
+                if (!response.isSuccessful) {
+                    // 5xx, 429, a proxy's error page…: the token may still be good.
+                    throw serverError(response.code, body)
                 }
                 val pair = BowtieJson.decodeFromString<TokenPair>(body)
                 // Persist before any waiter retries.

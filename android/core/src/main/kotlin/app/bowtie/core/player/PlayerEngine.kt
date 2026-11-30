@@ -80,6 +80,7 @@ class PlayerEngine(
             .setMediaSourceFactory(hlsFactory)
             .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
+            .setAudioAttributes(PlaybackAudio.ATTRIBUTES, /* handleAudioFocus = */ true)
             .build()
             .apply {
                 playWhenReady = true

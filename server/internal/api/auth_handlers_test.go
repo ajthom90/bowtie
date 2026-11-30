@@ -240,7 +240,7 @@ func TestPasswordChange(t *testing.T) {
 	// Wrong current password → 403
 	rr = doJSON(t, h, "POST", "/api/v1/me/password", map[string]string{
 		"currentPassword": "nope",
-		"newPassword":     "newpass",
+		"newPassword":     "newpass123",
 	}, map[string]string{
 		"Authorization": "Bearer " + tok.AccessToken,
 	})
@@ -248,29 +248,65 @@ func TestPasswordChange(t *testing.T) {
 		t.Fatalf("wrong current status = %d, want 403", rr.Code)
 	}
 
-	// Correct current password → 204
+	// A second device signed in as the same user.
+	rr = doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": "alice",
+		"password": "oldpass",
+	}, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("second login: %d %s", rr.Code, rr.Body.String())
+	}
+	other := decodeLogin(t, rr)
+
+	// Correct current password → 200 with a fresh pair for this device.
 	rr = doJSON(t, h, "POST", "/api/v1/me/password", map[string]string{
 		"currentPassword": "oldpass",
-		"newPassword":     "newpass",
+		"newPassword":     "newpass123",
 	}, map[string]string{
 		"Authorization": "Bearer " + tok.AccessToken,
 	})
-	if rr.Code != http.StatusNoContent {
-		t.Fatalf("password change status = %d, want 204, body=%q", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("password change status = %d, want 200, body=%q", rr.Code, rr.Body.String())
+	}
+	fresh := decodeLogin(t, rr)
+	if fresh.AccessToken == "" || fresh.RefreshToken == "" || fresh.User.Username != "alice" {
+		t.Fatalf("password change response = %+v", fresh)
 	}
 
-	// Old refresh still valid after password change.
+	// Every token issued before the change is dead, on both devices.
+	for name, old := range map[string]loginResp{"this device": tok, "other device": other} {
+		rr = doJSON(t, h, "GET", "/api/v1/me", nil, map[string]string{
+			"Authorization": "Bearer " + old.AccessToken,
+		})
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: old access token after password change = %d, want 401", name, rr.Code)
+		}
+		rr = doJSON(t, h, "POST", "/api/v1/auth/refresh", map[string]string{
+			"refreshToken": old.RefreshToken,
+		}, nil)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: old refresh after password change = %d, want 401", name, rr.Code)
+		}
+	}
+
+	// The fresh pair works.
+	rr = doJSON(t, h, "GET", "/api/v1/me", nil, map[string]string{
+		"Authorization": "Bearer " + fresh.AccessToken,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("fresh access token: %d %s", rr.Code, rr.Body.String())
+	}
 	rr = doJSON(t, h, "POST", "/api/v1/auth/refresh", map[string]string{
-		"refreshToken": tok.RefreshToken,
+		"refreshToken": fresh.RefreshToken,
 	}, nil)
 	if rr.Code != http.StatusOK {
-		t.Fatalf("old refresh after password change: %d %s", rr.Code, rr.Body.String())
+		t.Fatalf("fresh refresh token: %d %s", rr.Code, rr.Body.String())
 	}
 
 	// Login with new password works.
 	rr = doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
 		"username": "alice",
-		"password": "newpass",
+		"password": "newpass123",
 	}, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("login with new password: %d %s", rr.Code, rr.Body.String())

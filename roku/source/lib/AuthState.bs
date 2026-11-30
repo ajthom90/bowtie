@@ -9,6 +9,8 @@
 '   pendingRetry: object|invalid  ' request AA that got 401 while we refresh
 ' }
 ' event: {type: string, ...payload}
+'   refreshFail = the server refused the refresh token (401) → sign out
+'   refreshError = no definite answer (network, 5xx) → keep the token
 ' actions: string[] from
 '   "doRefresh" | "persistRefreshToken" | "retryPending" | "clearAndSignOut" | "none"
 
@@ -39,6 +41,8 @@ namespace bowtie.auth
             return bowtie.auth.handleRefreshOk(state, event)
         else if eventType = "refreshFail"
             return bowtie.auth.handleRefreshFail(state, event)
+        else if eventType = "refreshError"
+            return bowtie.auth.handleRefreshError(state, event)
         else if eventType = "signOut"
             return bowtie.auth.handleSignOut(state, event)
         end if
@@ -132,6 +136,31 @@ namespace bowtie.auth
         nextState.user = invalid
         nextState.pendingRetry = invalid
         return { state: nextState, actions: ["clearAndSignOut"] }
+    end function
+
+    ' The refresh got no definite answer (no connection, timeout, 5xx, a
+    ' proxy's error page). The refresh token may still be good, so keep it:
+    ' a server reboot or Wi-Fi drop must not sign every TV in the house out.
+    ' The dead access token is dropped; the next request's 401 refreshes again.
+    function handleRefreshError(state as object, event as object) as object
+        nextState = bowtie.auth.cloneState(state)
+        nextState.accessToken = invalid
+        nextState.pendingRetry = invalid
+        if nextState.user <> invalid
+            nextState.phase = "ready"
+        else
+            nextState.phase = "checking"
+        end if
+        return { state: nextState, actions: ["none"] }
+    end function
+
+    ' True only when the server itself refused the refresh token (401):
+    ' expired, revoked or already used. Anything else (code 0 for no answer,
+    ' 429, 5xx, an unparseable body) is a failure to check, not a refusal.
+    function isRefreshRejected(parsed as object) as boolean
+        if parsed = invalid or parsed.ok = true then return false
+        if parsed.error = invalid or parsed.error.code = invalid then return false
+        return parsed.error.code = 401
     end function
 
     function handleSignOut(state as object, event as object) as object

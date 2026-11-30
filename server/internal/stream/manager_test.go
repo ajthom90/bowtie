@@ -1442,7 +1442,36 @@ func TestTunerFreeBudget(t *testing.T) {
 		}}
 		return body, 200, nil
 	}
-	m, _, cd := newTestManagerWithDial(st, cfg, clock, runner, dial)
+	m, im, cd := newTestManagerWithDial(st, cfg, clock, runner, dial)
+
+	// The 8 s idle watchdog compares the fake clock with the time of the
+	// last device read. A fixed real-time sleep per clock step is not
+	// always enough for the pump to read again (slow under -race), and the
+	// watchdog then closes a live stream, which this test reads as the tail
+	// closing early. So after each 1 s step, wait for the pump to fan out
+	// two more chunks: the second one was read after the step.
+	var chunks atomic.Int64
+	im.setChunkAck(func() { chunks.Add(1) })
+	t.Cleanup(func() { im.setChunkAck(nil) })
+	stepLive := func(d time.Duration) {
+		t.Helper()
+		for ; d > 0; d -= time.Second {
+			clock.Advance(time.Second)
+			want := chunks.Load() + 2
+			deadline := time.Now().Add(5 * time.Second)
+			for chunks.Load() < want {
+				select {
+				case <-closed:
+					return
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("device pump stopped reading")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
 
 	h, err := m.Start(context.Background(), user, chID, clientCaps(""))
 	if err != nil {
@@ -1454,10 +1483,10 @@ func TestTunerFreeBudget(t *testing.T) {
 
 	m.StopViewer(h.ViewerID)
 	// 60s empty grace keeps session (and sub) alive.
-	stepClock(clock, 60*time.Second)
+	stepLive(60 * time.Second)
 	m.maintain()
 	// Just under grace end: may still be open. Advance past grace → teardown → Close sub → 5s tail.
-	stepClock(clock, 2*time.Second)
+	stepLive(2 * time.Second)
 	m.maintain()
 	if len(m.Sessions()) != 0 {
 		t.Fatalf("session should be gone after grace, got %d", len(m.Sessions()))
@@ -1953,7 +1982,7 @@ func TestSessionTimelineGatesRestartedRuns(t *testing.T) {
 	}
 	g.restartTo(3)
 	raw = g.write(top, 1.4, 5.4, 1.4, 1.4, 5.4)
-	g.write("aac0", 1.4, 5.4, 1.42)
+	g.write("aac0", 1.4, 5.4, 1.42, 5.42)
 	tl.Observe()
 	out, ok := m.RetimePlaylist(h.ViewerID, top, raw)
 	s := string(out)
@@ -1967,6 +1996,7 @@ func TestSessionTimelineGatesRestartedRuns(t *testing.T) {
 	}
 	// The segment after the last explicit Observe is published by Run.
 	raw = g.write(top, 1.4, 5.4, 1.4, 1.4, 5.4, 9.4)
+	g.write("aac0", 1.4, 5.4, 1.42, 5.42, 9.42)
 	published := false
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

@@ -62,13 +62,14 @@ type NotificationSender interface {
 type Server struct {
 	deps    Deps
 	devices *deviceAuths   // quick sign-in (device_auth.go)
+	logins  *loginLimiter  // failed-login throttle (login_limit.go)
 	iptv    *iptvViewers   // IPTV feed viewers per account (iptv_handlers.go)
 	signal  *signalMonitor // tuner reception for the players' weak-signal note (signal.go)
 }
 
 // New builds the API handler (stdlib ServeMux with Go 1.22 method patterns).
 func New(deps Deps) http.Handler {
-	s := &Server{deps: deps, devices: newDeviceAuths(), iptv: &iptvViewers{}, signal: newSignalMonitor(deps.SignalFetch, nil)}
+	s := &Server{deps: deps, devices: newDeviceAuths(), logins: newLoginLimiter(), iptv: &iptvViewers{}, signal: newSignalMonitor(deps.SignalFetch, nil)}
 	mux := http.NewServeMux()
 	s.mountAPI(mux)
 	// Short APK download links for sideloading (docs/install/android.md).
@@ -112,6 +113,9 @@ func (s *Server) mountAPI(mux *http.ServeMux) []string {
 
 	handle("GET /api/v1/me", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleMe)))
 	handle("POST /api/v1/me/password", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleChangePassword)))
+	handle("GET /api/v1/me/sessions", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleListMySessions)))
+	handle("DELETE /api/v1/me/sessions/{id}", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleDeleteMySession)))
+	handle("POST /api/v1/me/sessions/sign-out-others", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleSignOutOthers)))
 	handle("PUT /api/v1/me/favorites/{channelId}", auth.RequireUser(s.deps.Auth)(s.handleSetFavorite(true)))
 	handle("DELETE /api/v1/me/favorites/{channelId}", auth.RequireUser(s.deps.Auth)(s.handleSetFavorite(false)))
 	handle("GET /api/v1/recording-rules", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleListRules)))
@@ -127,6 +131,8 @@ func (s *Server) mountAPI(mux *http.ServeMux) []string {
 	handle("POST /api/v1/recordings/{id}/play", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handlePlayRecording)))
 	handle("PUT /api/v1/recordings/{id}/position", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleRecordingPosition)))
 	handleFunc("GET /api/v1/recordings/{id}/hls/{file}", s.handleRecordingFile)
+	handle("POST /api/v1/recordings/{id}/download", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handlePrepareDownload)))
+	handleFunc("GET /api/v1/recordings/{id}/download/{file}", s.handleDownloadFile)
 	handle("POST /api/v1/me/feed", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleCreateFeed)))
 	handle("DELETE /api/v1/me/feed", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleDeleteFeed)))
 	handleFunc("GET /api/v1/iptv/{key}/playlist.m3u", s.handleIPTVPlaylist)
@@ -206,7 +212,18 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// maxJSONBody caps every JSON request body. The largest real request (a
+// user or settings update) is a few KiB; without a cap, an anonymous client
+// can stream gigabytes into one string field at /auth/login.
+const maxJSONBody = 1 << 20
+
+// limitBody caps r.Body at maxJSONBody.
+func limitBody(r *http.Request) {
+	r.Body = http.MaxBytesReader(nil, r.Body, maxJSONBody)
+}
+
 func decodeJSON(r *http.Request, dst any) error {
+	limitBody(r)
 	defer func() { _ = r.Body.Close() }()
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()

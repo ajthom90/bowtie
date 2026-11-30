@@ -94,6 +94,8 @@ type Deps struct {
 	// Notifier hears about failed and ready recordings and low disk space
 	// (nil = off).
 	Notifier notify.Notifier
+	// Remuxer prepares offline-download copies (nil = downloads off).
+	Remuxer Remuxer
 }
 
 // Warning accompanies a successful Schedule.
@@ -146,6 +148,10 @@ type Service struct {
 	// them); detectOff: the worker stopped on a setup error. Guarded by mu.
 	detectRetry map[int64]bool
 	detectOff   bool
+	// downloads: offline-download copies being prepared, or just finished
+	// (guarded by mu); downloadSem lets one remux run at a time.
+	downloads   map[int64]*downloadJob
+	downloadSem chan struct{}
 	lastSweep   time.Time
 	// yieldedFor: when end padding last gave way for each waiting recording
 	// (guarded by tickMu, like lastSweep).
@@ -200,6 +206,8 @@ func New(deps Deps) *Service {
 		detectPoke:  make(chan struct{}, 1),
 		detectRetry: map[int64]bool{},
 		yieldedFor:  map[int64]time.Time{},
+		downloads:   map[int64]*downloadJob{},
+		downloadSem: make(chan struct{}, 1),
 		ctx:         ctx,
 		cancel:      cancel,
 	}
@@ -415,6 +423,7 @@ func (s *Service) Tick() {
 	if now.Sub(s.lastSweep) >= sweepEvery {
 		s.lastSweep = now
 		s.ApplyRules()
+		s.pruneDownloads(false)
 		s.sweep()
 		s.checkDisk()
 	}
@@ -535,6 +544,7 @@ func (s *Service) delete(id int64, allowSkip bool) error {
 	if stopDetect := s.detecting[id]; stopDetect != nil {
 		stopDetect()
 	}
+	s.cancelDownload(id)
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -937,6 +947,9 @@ func (s *Service) sweep() {
 	ready, err := s.deps.Store.ListRecordings(store.RecReady, store.RecFailed)
 	if err != nil {
 		return
+	}
+	if free, err := s.deps.FreeBytes(s.deps.Dir); err == nil && free < s.deps.MinFreeBytes {
+		s.pruneDownloads(true) // download copies go before any recording
 	}
 	sort.SliceStable(ready, func(i, j int) bool { return ready[i].Start.Before(ready[j].Start) })
 	deleted := 0

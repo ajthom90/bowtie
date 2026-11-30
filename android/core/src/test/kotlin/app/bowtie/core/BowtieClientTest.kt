@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -140,6 +141,23 @@ class BowtieClientTest {
             pwd.body.readUtf8(),
         )
         assertEquals("Bearer access-1", pwd.getHeader("Authorization"))
+    }
+
+    @Test
+    fun passwordChange_appliesFreshTokenPair() = runBlocking {
+        server.enqueue(MockResponse().setBody(tokenPairJson()))
+        server.enqueue(MockResponse().setBody(tokenPairJson(access = "access-2", refresh = "refresh-2")))
+        server.enqueue(MockResponse().setBody(userJson))
+
+        val c = client()
+        c.login("alice", "secret")
+        c.changePassword("secret", "newer")
+        assertEquals("refresh-2", store.loadRefreshToken())
+        c.me()
+
+        take("/api/v1/auth/login")
+        take("/api/v1/me/password")
+        assertEquals("Bearer access-2", take("/api/v1/me").getHeader("Authorization"))
     }
 
     @Test
@@ -329,6 +347,108 @@ class BowtieClientTest {
         assertNull("refresh token cleared", store.loadRefreshToken())
         assertNull("currentUser cleared", c.currentUser.value)
         // server URL kept (Connect state preserved)
+        assertEquals(server.url("/").toString(), store.loadServer())
+    }
+
+    @Test
+    fun midSessionRefresh503KeepsSignIn() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                return when {
+                    path.contains("/auth/login") -> MockResponse().setBody(
+                        tokenPairJson(access = "access-old", refresh = "rt-old"),
+                    )
+                    path.contains("/auth/refresh") -> MockResponse()
+                        .setResponseCode(503)
+                        .setBody("<html>Bad gateway</html>")
+                    path.contains("/api/v1/me") -> MockResponse()
+                        .setResponseCode(401)
+                        .setBody("""{"error":"unauthorized"}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val c = client()
+        c.login("alice", "secret")
+        try {
+            c.me()
+            fail("expected Server error")
+        } catch (e: BowtieError.Server) {
+            assertEquals(503, e.status)
+        }
+        assertEquals("refresh token kept", "rt-old", store.loadRefreshToken())
+    }
+
+    @Test
+    fun midSessionRefreshNetworkFailureKeepsSignIn() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                return when {
+                    path.contains("/auth/login") -> MockResponse().setBody(
+                        tokenPairJson(access = "access-old", refresh = "rt-old"),
+                    )
+                    path.contains("/auth/refresh") -> MockResponse()
+                        .setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                    path.contains("/api/v1/me") -> MockResponse()
+                        .setResponseCode(401)
+                        .setBody("""{"error":"unauthorized"}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val c = client(OkHttpClient.Builder().retryOnConnectionFailure(false).build())
+        c.login("alice", "secret")
+        try {
+            c.me()
+            fail("expected Network error")
+        } catch (_: BowtieError.Network) {
+            // expected
+        }
+        assertEquals("refresh token kept", "rt-old", store.loadRefreshToken())
+    }
+
+    @Test
+    fun bootstrapServerErrorKeepsToken() = runBlocking {
+        store.save(server.url("/").toString(), "rt-stored")
+        server.enqueue(MockResponse().setResponseCode(502).setBody("bad gateway"))
+        try {
+            client().bootstrapFromStoredToken()
+            fail("expected Server error")
+        } catch (e: BowtieError.Server) {
+            assertEquals(502, e.status)
+        }
+        assertEquals("rt-stored", store.loadRefreshToken())
+    }
+
+    @Test
+    fun bootstrapServerDownKeepsToken() = runBlocking {
+        val deadUrl = server.url("/")
+        server.shutdown()
+        store.save(deadUrl.toString(), "rt-stored")
+        try {
+            BowtieClient(deadUrl, store, OkHttpClient()).bootstrapFromStoredToken()
+            fail("expected Network error")
+        } catch (_: BowtieError.Network) {
+            // expected
+        }
+        assertEquals("rt-stored", store.loadRefreshToken())
+    }
+
+    @Test
+    fun bootstrap401ClearsToken() = runBlocking {
+        store.save(server.url("/").toString(), "rt-stored")
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid or expired refresh token"}"""))
+        try {
+            client().bootstrapFromStoredToken()
+            fail("expected Unauthorized")
+        } catch (_: BowtieError.Unauthorized) {
+            // expected
+        }
+        assertNull(store.loadRefreshToken())
         assertEquals(server.url("/").toString(), store.loadServer())
     }
 

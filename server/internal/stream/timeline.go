@@ -27,6 +27,19 @@ const (
 	// steady lag) follows a real gap that FFmpeg closed; the timeline jumps
 	// forward instead of absorbing it.
 	timelineGapThreshold = 2 * time.Second
+	// timelineRefHold bounds how long a reference segment waits for every
+	// required sibling to reach its end before it is published anyway (a
+	// sibling that stopped, such as audio lost from the broadcast). It is
+	// longer than a restart's backoff, so a reference segment FFmpeg wrote
+	// just before it died, without the siblings', is dropped by MarkRestart
+	// instead of being served alone.
+	timelineRefHold = 2 * hlsSegmentDuration
+	// timelineSiblingSlack is how far apart a reference segment's end and a
+	// sibling's may be and still count as the same cut, either way:
+	// renditions are cut at their own frame boundaries (4.004 s video
+	// against 4.032 s audio). Well under half a segment, so a sibling still
+	// takes the gap shift of the reference segment it overlaps most.
+	timelineSiblingSlack = 0.5
 	// timelineObserveEvery is how often the observer reads the playlists.
 	timelineObserveEvery = 500 * time.Millisecond
 	// timelineGateTimeout bounds fed time without publishing: a held run
@@ -76,7 +89,10 @@ const (
 // start comes from the segment files' mtimes. Gaps FFmpeg closed are found
 // on the reference rendition (the top rung) only, and a sibling segment is
 // stamped only once the reference has passed it, so a gap shifts every
-// rendition at the same media point.
+// rendition at the same media point. The reference in turn waits (for a
+// bounded time) until every required sibling has reached its segment's
+// end, so a process that dies between writing them never leaves video
+// served without its audio.
 type Timeline struct {
 	dir        string
 	renditions []string
@@ -198,6 +214,7 @@ type tlItem struct {
 	dur      float64
 	path     string
 	obs      time.Time // file mtime − EXTINF (or now − EXTINF)
+	seenAt   time.Time // when the observer first listed it
 	file     bool      // obs came from the segment file
 	raw      int64     // first PTS (90 kHz)
 	hasPTS   bool
@@ -610,6 +627,7 @@ func (t *Timeline) planReadsLocked(lists map[string]MediaPlaylist) []segRead {
 // commitObservationLocked records got, in plan order, and publishes.
 func (t *Timeline) commitObservationLocked(lists map[string]MediaPlaylist, capOK bool, capMseq int64, got []segFile) {
 	run := t.cur
+	now := t.now()
 	if capOK && capMseq > t.capMseq {
 		t.capMseq = capMseq
 	}
@@ -656,7 +674,7 @@ func (t *Timeline) commitObservationLocked(lists map[string]MediaPlaylist, capOK
 			first := !run.seen[name] || r.nextFirst
 			r.nextFirst = false
 			f := take()
-			it := &tlItem{seq: seq, dur: sg.Duration, path: path, first: first, reads: 1}
+			it := &tlItem{seq: seq, dur: sg.Duration, path: path, first: first, reads: 1, seenAt: now}
 			it.obs, it.file, it.raw, it.hasPTS = f.obs, f.file, f.raw, f.hasPTS
 			run.seen[name] = true
 			r.pending = append(r.pending, it)
@@ -674,7 +692,7 @@ func (t *Timeline) commitObservationLocked(lists map[string]MediaPlaylist, capOK
 				assignPending(run, r)
 			}
 		}
-		t.publishLocked(run)
+		t.publishLocked(run, now)
 	}
 }
 
@@ -795,16 +813,25 @@ func ptsBefore(a, b int64) bool {
 }
 
 // publishLocked stamps the reference's placed segments in order (finding
-// gaps), stopping at the first one whose PTS isn't read yet, then every
-// sibling segment whose whole span the reference covers, with the shift
-// of the reference interval it overlaps most.
-func (t *Timeline) publishLocked(run *tlRun) {
+// gaps), stopping at the first one whose PTS isn't read yet or that a
+// required sibling hasn't reached (for up to timelineRefHold), then every
+// sibling segment whose span the reference covers (to within
+// timelineSiblingSlack), with the shift of the reference interval it
+// overlaps most. So a run's renditions end within the slack of each
+// other: a dying process's last video segment, written before its audio,
+// is never served alone (MarkRestart drops it with the run's other
+// leftovers), and the audio segment cut a few frames after the video's
+// last is served with it.
+func (t *Timeline) publishLocked(run *tlRun, now time.Time) {
 	if run.expired || len(run.overflow) > 0 {
 		return // expired (or being expired for the anchor cap): never publishes again
 	}
 	if ref := t.rends[t.ref]; ref != nil {
 		for len(ref.pending) > 0 && ref.pending[0].hasMedia {
 			it := ref.pending[0]
+			if !t.siblingsReachLocked(run, it.media+it.dur) && now.Sub(it.seenAt) < timelineRefHold {
+				break
+			}
 			ref.pending = ref.pending[1:]
 			shift := run.shiftAt(it.media)
 			start := run.start.Add(seconds(it.media) + shift)
@@ -827,7 +854,7 @@ func (t *Timeline) publishLocked(run *tlRun) {
 		if r == nil {
 			continue
 		}
-		for len(r.pending) > 0 && r.pending[0].hasMedia && r.pending[0].media+r.pending[0].dur <= run.refMediaEnd+1e-6 {
+		for len(r.pending) > 0 && r.pending[0].hasMedia && r.pending[0].media+r.pending[0].dur <= run.refMediaEnd+timelineSiblingSlack {
 			it := r.pending[0]
 			r.pending = r.pending[1:]
 			if !t.required[name] && it.media < run.histFloor-1e-9 {
@@ -839,6 +866,21 @@ func (t *Timeline) publishLocked(run *tlRun) {
 		}
 	}
 	t.compactAnchorsLocked(run)
+}
+
+// siblingsReachLocked reports whether every required sibling has a segment
+// in run placed up to media end (within timelineSiblingSlack).
+func (t *Timeline) siblingsReachLocked(run *tlRun, end float64) bool {
+	for _, name := range t.renditions[1:] {
+		if !t.required[name] {
+			continue
+		}
+		r := t.rends[name]
+		if r == nil || r.asgRun != run.id || r.runMediaEnd < end-timelineSiblingSlack {
+			return false
+		}
+	}
+	return true
 }
 
 // compactAnchorsLocked keeps the last anchor at or before the lowest

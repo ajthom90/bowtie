@@ -30,7 +30,7 @@ BOWTIE_FAKE_SOURCE=~/captures/fox9.ts go test -tags ffmpeg -run TestScenarios ./
 To match production's FFmpeg (Debian bookworm, 5.1):
 
 ```sh
-docker run --rm -v "$PWD:/src" -w /src -e CGO_ENABLED=0 golang:1.22-bookworm bash -c \
+docker run --rm -v "$PWD:/src" -w /src -e CGO_ENABLED=0 golang:1.27-bookworm bash -c \
   'apt-get update -qq && apt-get install -y -qq ffmpeg && go test -tags ffmpeg -run TestScenarios -v ./internal/e2e/'
 ```
 

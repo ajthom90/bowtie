@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/ajthom90/bowtie/server/internal/auth"
@@ -38,15 +41,16 @@ func userToJSON(u store.User) userJSON {
 	}
 }
 
-func (s *Server) issueTokens(w http.ResponseWriter, u store.User, now time.Time) {
-	access, err := s.deps.Auth.NewAccessToken(u, now)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to issue access token")
-		return
-	}
-	refresh, err := s.deps.Auth.NewRefreshToken(u.ID, now)
+// issueTokens signs in a new device session for u and writes the token pair.
+func (s *Server) issueTokens(w http.ResponseWriter, u store.User, dev auth.DeviceInfo, now time.Time) {
+	refresh, sid, err := s.deps.Auth.NewSession(u.ID, dev, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to issue refresh token")
+		return
+	}
+	access, err := s.deps.Auth.NewSessionAccessToken(u, sid, now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue access token")
 		return
 	}
 	writeJSON(w, http.StatusOK, tokenPairJSON{
@@ -56,10 +60,24 @@ func (s *Server) issueTokens(w http.ResponseWriter, u store.User, now time.Time)
 	})
 }
 
+// loginHashWait bounds how long a login waits for a free password-hashing
+// slot before the server answers 503.
+const loginHashWait = 10 * time.Second
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	clientKey := loginClientKey(clientIP(r))
+	if wait := s.logins.blockedFor(clientKey, loginMaxPerClient, now); wait > 0 {
+		writeTooManyLogins(w, wait)
+		return
+	}
+
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// DeviceName optionally names this device in the user's list of
+		// signed-in devices; by default it is named after its user agent.
+		DeviceName string `json:"deviceName"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -69,22 +87,53 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "username and password required")
 		return
 	}
+	userKey := loginUserKey(req.Username)
+	if wait := s.logins.blockedFor(userKey, loginMaxPerUser, now); wait > 0 {
+		writeTooManyLogins(w, wait)
+		return
+	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), loginHashWait)
+	defer cancel()
 	u, err := s.deps.Store.UserByUsername(req.Username)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			// Same Argon2 work as a real check, so timing doesn't reveal
+			// which usernames exist.
+			if err := auth.BurnPasswordCheck(ctx, req.Password); errors.Is(err, auth.ErrBusy) {
+				writeLoginBusy(w)
+				return
+			}
+			s.logins.fail(time.Now(), clientKey, userKey)
 			writeError(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
-	ok, err := auth.VerifyPassword(req.Password, u.PasswordHash)
+	ok, err := auth.VerifyPasswordContext(ctx, req.Password, u.PasswordHash)
+	if errors.Is(err, auth.ErrBusy) {
+		writeLoginBusy(w)
+		return
+	}
 	if err != nil || !ok {
+		s.logins.fail(time.Now(), clientKey, userKey)
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	s.issueTokens(w, u, time.Now().UTC())
+	s.logins.reset(userKey)
+	s.issueTokens(w, u, deviceInfo(r, req.DeviceName), time.Now().UTC())
+}
+
+func writeTooManyLogins(w http.ResponseWriter, wait time.Duration) {
+	secs := int(math.Ceil(wait.Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeError(w, http.StatusTooManyRequests, "too many failed sign-in attempts; try again later")
+}
+
+func writeLoginBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "server is busy; try again shortly")
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -100,12 +149,15 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, newRaw, err := s.deps.Auth.Rotate(req.RefreshToken, time.Now().UTC())
+	now := time.Now().UTC()
+	dev := deviceInfo(r, "")
+	rot, err := s.deps.Auth.RotateSession(req.RefreshToken, now, dev)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
 		return
 	}
-	access, err := s.deps.Auth.NewAccessToken(u, time.Now().UTC())
+	u, newRaw := rot.User, rot.NewRaw
+	access, err := s.deps.Auth.NewSessionAccessToken(u, rot.SessionID, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to issue access token")
 		return
@@ -170,6 +222,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "currentPassword and newPassword required")
 		return
 	}
+	if err := auth.ValidateNewPassword(req.NewPassword); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	u, err := s.deps.Store.UserByID(claims.UserID)
 	if err != nil {
@@ -190,9 +246,20 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to hash password")
 		return
 	}
+	// The new session keeps this device's name in the device list.
+	name := s.sessionName(u.ID, claims.SessionID)
+	// UpdatePassword also ends every session of this user, this one included.
 	if err := s.deps.Store.UpdatePassword(u.ID, hash); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update password")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	// Keep the device that made the change signed in: hand it a fresh pair,
+	// the same shape as login. Older clients that ignore the body are signed
+	// out on their next request and sign in again with the new password.
+	u, err = s.deps.Store.UserByID(u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	s.issueTokens(w, u, deviceInfo(r, name), time.Now().UTC())
 }

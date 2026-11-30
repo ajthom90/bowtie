@@ -184,7 +184,39 @@ export interface FeedResponse {
 
 /** GET /auth/device/{code}: the device asking to sign in. */
 export interface DeviceLookup {
+  /** What the device called itself; anyone can choose this name. */
   deviceName: string
+  /** Address the sign-in was started from (missing on older servers). */
+  requestIp?: string
+  /** When the device started the sign-in (RFC 3339). */
+  requestedAt?: string
+  /** Seconds since the device started the sign-in. */
+  ageSeconds?: number
+  /** Whether the device asked from the same address as this browser. */
+  sameIp?: boolean
+}
+
+/** One signed-in device (GET /me/sessions). */
+export interface DeviceSession {
+  id: string
+  /** The device's own name, or a summary such as "Chrome on Mac"; may be "". */
+  name: string
+  /** Browser or app summary, such as "Chrome on Mac"; may be "". */
+  client: string
+  /** Address of its last sign-in or refresh. */
+  ip: string
+  signedInAt: string | null
+  lastActiveAt: string | null
+  /** This browser. */
+  current: boolean
+}
+
+/** POST /me/sessions/sign-out-others: a new access token for this device. */
+export interface SignOutOthersResponse {
+  accessToken: string
+  /** Set only when this device's session was replaced too. */
+  refreshToken?: string
+  user: User
 }
 
 /** GET /recordings?state= filter. */
@@ -217,6 +249,21 @@ export interface PlayRecordingResponse {
   positionSec: number
   durationSec: number
 }
+
+/** POST /recordings/{id}/download: call again until `state` is `ready`. */
+export type RecordingDownload =
+  | { state: 'preparing'; quality: string; progress: number }
+  | {
+      state: 'ready'
+      quality: string
+      /** GET this (token-signed, 12 h) for the MP4. */
+      url: string
+      sizeBytes: number
+      fileName: string
+      durationSec: number
+      positionSec: number
+    }
+  | { state: 'failed'; quality: string; error: string }
 
 export interface GuideChannel {
   channelId: number
@@ -619,6 +666,31 @@ export class ApiClient {
     await this.request<void>('POST', '/api/v1/auth/device/approve', { userCode })
   }
 
+  // ── Signed-in devices and password (per user) ────────────────────────────
+
+  async listMySessions(): Promise<DeviceSession[]> {
+    return this.request<DeviceSession[]>('GET', '/api/v1/me/sessions')
+  }
+
+  /** Signs one device out; its access stops at once. 404 when already gone. */
+  async deleteMySession(id: string): Promise<void> {
+    await this.request<void>('DELETE', `/api/v1/me/sessions/${encodeURIComponent(id)}`)
+  }
+
+  /** Signs every other device out. Store the returned token(s). */
+  async signOutOtherSessions(): Promise<SignOutOthersResponse> {
+    return this.request<SignOutOthersResponse>('POST', '/api/v1/me/sessions/sign-out-others')
+  }
+
+  /**
+   * Changes the caller's password. Every device, this one included, is signed
+   * out; the response is a new token pair for this one. 403 when the current
+   * password is wrong.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<LoginResponse> {
+    return this.request<LoginResponse>('POST', '/api/v1/me/password', { currentPassword, newPassword })
+  }
+
   // ── Favorites / recents (per user) ───────────────────────────────────────
 
   async addFavorite(channelId: number): Promise<void> {
@@ -731,6 +803,13 @@ export class ApiClient {
 
   async playRecording(id: number): Promise<PlayRecordingResponse> {
     return this.request<PlayRecordingResponse>('POST', `/api/v1/recordings/${id}/play`)
+  }
+
+  /** Prepares (or reports on) a ready recording's MP4 for offline viewing. */
+  async prepareRecordingDownload(id: number): Promise<RecordingDownload> {
+    return this.request<RecordingDownload>('POST', `/api/v1/recordings/${id}/download`, {
+      quality: 'original',
+    })
   }
 
   async setRecordingPosition(id: number, positionSec: number): Promise<void> {

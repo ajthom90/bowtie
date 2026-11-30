@@ -96,3 +96,127 @@ func TestAdminRouteForbiddenForViewer(t *testing.T) {
 		t.Fatalf("body = %q", rr.Body.String())
 	}
 }
+
+// RequireAdmin checks the role in the database, not the one in the token.
+func TestAdminRouteUsesCurrentRole(t *testing.T) {
+	a, s := openTestAuth(t)
+	id, err := s.CreateUser(store.User{Username: "eve", PasswordHash: "hash", Role: "admin", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.UserByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := a.NewAccessToken(u, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := auth.RequireAdmin(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func() int {
+		req := httptest.NewRequest("GET", "/admin", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	if c := call(); c != http.StatusOK {
+		t.Fatalf("admin: %d", c)
+	}
+	// Demote directly in the store (no session revoke): the token still says
+	// "admin" but the route must refuse it.
+	u.Role = "viewer"
+	if err := s.UpdateUser(u); err != nil {
+		t.Fatal(err)
+	}
+	if c := call(); c != http.StatusForbidden {
+		t.Fatalf("demoted in DB: %d, want 403", c)
+	}
+	if err := s.DeleteUser(id); err != nil {
+		t.Fatal(err)
+	}
+	if c := call(); c != http.StatusUnauthorized {
+		t.Fatalf("deleted: %d, want 401", c)
+	}
+}
+
+// An access token tied to a session stops when that session is signed out.
+func TestSessionTokenStopsWhenSessionDeleted(t *testing.T) {
+	a, s := openTestAuth(t)
+	id, err := s.CreateUser(store.User{Username: "sam", PasswordHash: "hash", Role: "viewer", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := s.UserByID(id)
+	now := time.Now().UTC()
+	_, sid, err := a.NewSession(id, auth.DeviceInfo{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withSid, _ := a.NewSessionAccessToken(u, sid, now)
+	noSid, _ := a.NewAccessToken(u, now)
+	h := auth.RequireUser(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _ := auth.ClaimsFrom(r.Context())
+		if c.SessionID != sid && c.SessionID != "" {
+			t.Errorf("claims sid = %q", c.SessionID)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(tok string) int {
+		req := httptest.NewRequest("GET", "/x", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	if c := call(withSid); c != http.StatusOK {
+		t.Fatalf("live session: %d", c)
+	}
+	if ok, err := s.DeleteSession(id, sid); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	if c := call(withSid); c != http.StatusUnauthorized {
+		t.Fatalf("deleted session: %d, want 401", c)
+	}
+	if _, err := a.Authenticate(withSid, now); err == nil {
+		t.Fatal("Authenticate accepted a signed-out session")
+	}
+	// Tokens from before sessions were tracked carry no sid and still work.
+	if c := call(noSid); c != http.StatusOK {
+		t.Fatalf("no-sid token: %d", c)
+	}
+}
+
+// Authenticate applies the same current-row checks as RequireUser.
+func TestAuthenticateChecksCurrentUser(t *testing.T) {
+	a, s := openTestAuth(t)
+	id, err := s.CreateUser(store.User{Username: "eve", PasswordHash: "hash", Role: "admin", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.UserByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	tok, err := a.NewAccessToken(u, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Role = "viewer"
+	if err := s.UpdateUser(u); err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.Authenticate(tok, now)
+	if err != nil || c.Role != "viewer" {
+		t.Fatalf("Authenticate after demotion = %+v, %v; want role viewer", c, err)
+	}
+	if err := s.RevokeSessions(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Authenticate(tok, now); err == nil {
+		t.Fatal("Authenticate accepted a token from before RevokeSessions")
+	}
+}

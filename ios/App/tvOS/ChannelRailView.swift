@@ -16,6 +16,7 @@ struct ChannelRailView: View {
     @State private var showSettings = false
     @State private var showRecordings = false
     @State private var showSearch = false
+    @State private var showGuide = false
     @State private var recordFlow: RecordFlow?
     @State private var now = Date()
     /// Continue watching: its shelf, and the recordings model that plays from it.
@@ -70,6 +71,15 @@ struct ChannelRailView: View {
             }
             .navigationDestination(isPresented: $showSearch) {
                 searchDestination
+            }
+            .navigationDestination(isPresented: $showGuide) {
+                if let client = appModel.client {
+                    TVGuideView(
+                        client: client,
+                        onWatch: { open(channel: $0) },
+                        onScheduled: { Task { await listModel?.load() } }
+                    )
+                }
             }
             .navigationDestination(item: $activePlayback) { item in
                 if let recordingsModel {
@@ -185,7 +195,7 @@ struct ChannelRailView: View {
 
     // MARK: - Content
 
-    /// "Channels" with Search, Recordings and Settings; its own focus
+    /// "Channels" with Guide, Search, Recordings and Settings; its own focus
     /// section, so Up from the top of the rail reaches the buttons.
     private var header: some View {
         HStack(spacing: 24) {
@@ -194,6 +204,9 @@ struct ChannelRailView: View {
                 .foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            headerButton("Guide", systemImage: "square.grid.3x3", hint: "Open the program guide") {
+                showGuide = true
+            }
             headerButton("Search", systemImage: "magnifyingglass", hint: "Search the guide") {
                 showSearch = true
             }

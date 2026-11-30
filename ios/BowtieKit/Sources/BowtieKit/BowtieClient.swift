@@ -35,6 +35,10 @@ private struct ProtectRecordingBody: Encodable {
     let protected: Bool
 }
 
+private struct DownloadBody: Encodable {
+    let quality: String
+}
+
 private struct RecordingPositionBody: Encodable {
     let positionSec: Int
 }
@@ -196,14 +200,26 @@ public actor BowtieClient {
         clearSession(keepServer: true)
     }
 
+    /// Change the signed-in user's password. The server ends every session of
+    /// the account and replies with a fresh token pair for this device, which
+    /// is applied so this device stays signed in. (Older servers reply 204 and
+    /// keep existing sessions; nothing to apply then.)
     public func changePassword(current: String, new: String) async throws {
-        _ = try await sendRaw(
+        let body = try await sendRaw(
             path: "/api/v1/me/password",
             method: "POST",
             body: ChangePasswordBody(currentPassword: current, newPassword: new),
             authorize: true,
             retryOn401: true
         )
+        guard !body.isEmpty else { return }
+        let pair: TokenPair
+        do {
+            pair = try decoder.decode(TokenPair.self, from: body)
+        } catch {
+            throw BowtieError.badResponse("decode failed: \(error.localizedDescription)")
+        }
+        applyTokens(pair)
     }
 
     public func channels() async throws -> [Channel] {
@@ -436,6 +452,18 @@ public actor BowtieClient {
             path: "/api/v1/recordings/\(id)/play",
             method: "POST",
             body: nil as EmptyBody?,
+            authorize: true,
+            retryOn401: true
+        )
+    }
+
+    /// Prepare (or report on) a ready recording's MP4 for offline viewing;
+    /// call again until `state` is `ready`.
+    public func prepareRecordingDownload(id: Int64) async throws -> RecordingDownload {
+        try await send(
+            path: "/api/v1/recordings/\(id)/download",
+            method: "POST",
+            body: DownloadBody(quality: "original"),
             authorize: true,
             retryOn401: true
         )

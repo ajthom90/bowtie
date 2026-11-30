@@ -341,6 +341,36 @@ data class RecordingPlayback(
     val durationSec: Int,
 )
 
+/**
+ * `POST /recordings/{id}/download`: the offline copy's state. Ask again
+ * until [state] is [READY]; then [url] (server-relative, token-signed for
+ * 12 h, no bearer) is the MP4.
+ */
+@Serializable
+data class RecordingDownload(
+    /** preparing, ready or failed. */
+    val state: String,
+    val quality: String = "original",
+    /** 0..1 while preparing. */
+    val progress: Double = 0.0,
+    val url: String = "",
+    val sizeBytes: Long = 0,
+    val fileName: String = "",
+    val durationSec: Int = 0,
+    val positionSec: Int = 0,
+    /** Why preparing failed. */
+    val error: String = "",
+) {
+    companion object {
+        const val PREPARING = "preparing"
+        const val READY = "ready"
+        const val FAILED = "failed"
+    }
+}
+
+@Serializable
+internal data class DownloadRequest(val quality: String = "original")
+
 @Serializable
 data class UpdateRuleRequest(
     val newOnly: Boolean,

@@ -72,8 +72,9 @@ type ManagerDeps struct {
 	// Ingest is required for process-scoped device fan-out (one dial per channel).
 	// Production and tests always set it (A4). Start fails if nil.
 	Ingest *IngestManager
-	// Multitrack adds the caption tap, every broadcast audio track and the
-	// AC-3 (5.1) copy. Off: video + first audio as AAC.
+	// Multitrack adds in-band captions (or the caption tap with
+	// LiveCaptions), every broadcast audio track and the AC-3 (5.1) copy.
+	// Off: video + first audio as AAC.
 	Multitrack bool
 	// TrackProbeTimeout bounds the wait for the channel's PMT; 0 → 3s.
 	TrackProbeTimeout time.Duration
@@ -83,7 +84,8 @@ type ManagerDeps struct {
 	// ForceAdaptive (tests) makes every start use the ladder, whatever the
 	// settings and the encoder say: the e2e production layout ladders libx264.
 	ForceAdaptive bool
-	// LiveCaptions turns the live WebVTT rendition on. Off in production:
+	// LiveCaptions turns the live WebVTT rendition on, in place of the
+	// in-band CEA-608 captions production uses. Off in production:
 	// FFmpeg serves the output with the lowest timestamp, and the WebVTT
 	// stream only advances on a cue, so during a caption gap it reads only
 	// the fd 3 caption input and video output freezes. Tests set it to
@@ -284,12 +286,23 @@ func (m *Manager) Start(ctx context.Context, user store.User, channelID int64, c
 	}
 
 	fallback := false
+	reclaimed := false
 	var lastErr error
 	for attempt := 0; attempt < startMaxAttempts; attempt++ {
 		tracks := m.multitrack && !fallback
 		h, err, retry := m.startAttempt(ctx, user, res, ch, key, decision, inputURL, adaptive, tracks)
 		if err == nil {
 			return h, nil
+		}
+		if !reclaimed && errors.Is(err, ErrTunersBusy) {
+			// Sessions nobody is watching (empty grace) and device streams in
+			// their close tail still hold tuners. Free them and try once more.
+			reclaimed = true
+			if n := m.ReclaimIdleTuners(); n > 0 {
+				log.Printf("stream: channel %d: all tuners in use; released %d idle stream(s), retrying", ch.ID, n)
+				attempt-- // not a duplicate-key retry
+				continue
+			}
 		}
 		if !fallback && (tracks || adaptive) && errors.Is(err, errPlaylistNotReady) {
 			// One retry in the simplest shape: one rung at this viewer's
@@ -590,6 +603,30 @@ func (m *Manager) removeViewerLocked(viewerID string) {
 	if len(sess.viewers) == 0 && sess.emptySince.IsZero() {
 		sess.emptySince = m.now()
 	}
+}
+
+// ReclaimIdleTuners frees tuners nobody is using: it ends every session
+// with no viewers (one in its empty grace) and closes every device stream
+// with no subscribers (one in its close tail) at once, instead of waiting for
+// the grace and tail to run out. Streams a DVR capture or a viewer still uses
+// are kept. It returns how many sessions and device streams it closed; 0
+// means retrying a busy tuner won't help.
+func (m *Manager) ReclaimIdleTuners() int {
+	n := 0
+	m.mu.Lock()
+	for _, sess := range m.sessions {
+		if sess.terminated || len(sess.viewers) > 0 {
+			continue
+		}
+		// Ranging a map while deleting from it is safe in Go.
+		m.teardownSessionLocked(sess)
+		n++
+	}
+	m.mu.Unlock()
+	if m.ingest != nil {
+		n += m.ingest.ReleaseIdle()
+	}
+	return n
 }
 
 // ChannelReception returns a channel's last tune outcome (see Reception).
@@ -1078,9 +1115,12 @@ func (m *Manager) adaptiveForStart(d transcode.Decision) (bool, error) {
 // layoutFor builds the session's output once the video sub is attached. The
 // rungs always follow the broadcast (ladder ≤ source, or one rung capped at
 // the source height); tracks adds every audio track and the AC-3 copies.
-// Captions are on only when LiveCaptions is set and NoCaptions is not
+// WebVTT captions are on only when LiveCaptions is set and NoCaptions is not
 // (off with the BOWTIE_MULTITRACK kill switch or in the fallback, which
-// pass tracks=false).
+// pass tracks=false). Otherwise the broadcast's CEA-608 rides in the video
+// (InbandCaptions) whenever the encoder keeps it, fallback included; only
+// the kill switch leaves it out of the master (the encoder's default still
+// keeps the A/53 data in the video, as before captions were declared).
 func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tracks bool) transcode.Layout {
 	info, ok := m.ingest.ProgramInfo(channelID, m.trackProbe)
 	src := info.SourceHeight
@@ -1098,6 +1138,7 @@ func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tra
 	if ok && len(info.Audio) > 0 {
 		l.Audio = info.Audio
 	}
+	l.InbandCaptions = m.multitrack && transcode.KeepsA53(d, m.caps.FFmpegVersion)
 	if !tracks {
 		if len(l.Audio) > 0 {
 			l.Audio = []transcode.AudioTrack{{Lang: l.Audio[0].Lang}}
@@ -1105,6 +1146,9 @@ func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tra
 		return l
 	}
 	l.Captions = m.liveCaptions && !m.noCaptions
+	if l.Captions {
+		l.InbandCaptions = false
+	}
 	l.AC3Copy = true
 	return l
 }
@@ -1168,11 +1212,18 @@ func (m *Manager) RetimePlaylist(viewerID, playlist string, raw []byte) ([]byte,
 	return tl.Retime(playlist, raw), true
 }
 
-// ViewerOwner is the viewer's user ID; false when the viewer has no live
-// session. Callers authorize on it before asking for anything else.
+// ViewerOwner is the user ID of the account that started the viewer; false
+// when no such viewer exists. It does not require a live session, so a
+// viewer whose session is ending still has an owner (stop and heartbeat
+// authorize on it). Callers authorize on it before asking for anything else.
 func (m *Manager) ViewerOwner(viewerID string) (int64, bool) {
-	_, _, owner, ok := m.timelineOf(viewerID)
-	return owner, ok
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.viewers[viewerID]
+	if !ok {
+		return 0, false
+	}
+	return v.UserID, true
 }
 
 // TimelineOf is the observer's snapshot of the viewer's window (top

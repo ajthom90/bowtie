@@ -96,6 +96,20 @@ public class AppViewModelTests
     }
 
     [Fact]
+    public async Task Start_keeps_the_token_and_offers_a_retry_on_a_server_error()
+    {
+        var down = new FakeServer().Json("POST", "/api/v1/auth/refresh", "", 502);
+        var store = new InMemoryTokenStore("http://bowtie.test:8400", "r1");
+        var vm = new AppViewModel(store, Factory(down, store), down.Client());
+
+        await vm.StartAsync();
+
+        Assert.Equal(AppPhase.Checking, vm.Phase);
+        Assert.NotNull(vm.StartupError);
+        Assert.Equal("r1", store.LoadRefreshToken());
+    }
+
+    [Fact]
     public async Task Session_end_from_the_client_is_forwarded()
     {
         var server = new FakeServer()

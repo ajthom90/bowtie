@@ -18,6 +18,12 @@ type AuthState = {
   ready: boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>
+  /**
+   * Keep this browser signed in with tokens the server just issued (after a
+   * password change or signing other devices out). Without a refresh token
+   * the current one is kept.
+   */
+  adoptTokens: (accessToken: string, refreshToken: string | undefined, user: User) => void
   client: ApiClient
 }
 
@@ -121,9 +127,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }, [client])
 
+  const adoptTokens = useCallback((access: string, refresh: string | undefined, next: User) => {
+    const rt = refresh ?? localStorage.getItem(REFRESH_KEY)
+    if (!rt) return
+    persistSession(access, rt, next)
+    setUser(next)
+  }, [])
+
   const value = useMemo(
-    () => ({ user, ready, login, logout, client }),
-    [user, ready, login, logout, client],
+    () => ({ user, ready, login, logout, adoptTokens, client }),
+    [user, ready, login, logout, adoptTokens, client],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

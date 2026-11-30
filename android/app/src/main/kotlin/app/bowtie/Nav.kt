@@ -4,7 +4,11 @@ import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
@@ -31,17 +36,22 @@ import app.bowtie.core.User
 import app.bowtie.core.vm.AppViewModel
 import app.bowtie.core.vm.ChannelListViewModel
 import app.bowtie.core.vm.ContinueWatchingViewModel
+import app.bowtie.core.vm.DownloadsViewModel
 import app.bowtie.core.vm.PlayerViewModel
 import app.bowtie.core.vm.RecordingsViewModel
 import app.bowtie.core.vm.SearchViewModel
 import app.bowtie.ui.ChannelListScreen
+import app.bowtie.offline.DownloadsFactory
 import app.bowtie.ui.ConnectScreen
+import app.bowtie.ui.DownloadsScreen
+import app.bowtie.ui.OfflinePlayerScreen
 import app.bowtie.ui.LoginScreen
 import app.bowtie.ui.PlayerScreen
 import app.bowtie.ui.RecordingPlayerScreen
 import app.bowtie.ui.RecordingsScreen
 import app.bowtie.ui.SearchScreen
 import app.bowtie.ui.SettingsScreen
+import app.bowtie.ui.UnreachableScreen
 import okhttp3.HttpUrl
 
 /** In-app routes once [AppViewModel.Phase.Ready]. */
@@ -51,6 +61,8 @@ private sealed class ReadyRoute {
     data class Player(val channel: Channel, val nowTitle: String?) : ReadyRoute()
     data object Recordings : ReadyRoute()
     data object Search : ReadyRoute()
+    data object Downloads : ReadyRoute()
+    data class OfflinePlayer(val item: DownloadsViewModel.Item) : ReadyRoute()
     data class RecordingPlayer(
         val start: RecordingsViewModel.PlayStart,
         val startAtSec: Int,
@@ -72,7 +84,9 @@ fun BowtieRoot(
 
     when (val p = phase) {
         is AppViewModel.Phase.Connect -> {
-            ConnectScreen(appViewModel = appViewModel, modifier = modifier)
+            WithOfflineDownloads(modifier) {
+                ConnectScreen(appViewModel = appViewModel, modifier = modifier)
+            }
         }
         is AppViewModel.Phase.Checking -> {
             LaunchedEffect(Unit) { appViewModel.start() }
@@ -85,8 +99,15 @@ fun BowtieRoot(
                 CircularProgressIndicator(color = BowtieColors.amber)
             }
         }
+        is AppViewModel.Phase.Unreachable -> {
+            WithOfflineDownloads(modifier) {
+                UnreachableScreen(appViewModel = appViewModel, modifier = modifier)
+            }
+        }
         is AppViewModel.Phase.Login -> {
-            LoginScreen(appViewModel = appViewModel, modifier = modifier)
+            WithOfflineDownloads(modifier) {
+                LoginScreen(appViewModel = appViewModel, modifier = modifier)
+            }
         }
         is AppViewModel.Phase.Ready -> {
             ReadyShell(
@@ -94,6 +115,64 @@ fun BowtieRoot(
                 user = p.user,
                 modifier = modifier,
             )
+        }
+    }
+}
+
+/** Offline screens reachable with no server: the Downloads list and its player. */
+private sealed class OfflineRoute {
+    data object Downloads : OfflineRoute()
+    data class Player(val item: DownloadsViewModel.Item) : OfflineRoute()
+}
+
+/**
+ * Connect, Login and Can't reach server, plus a Downloads button when this device has downloads,
+ * so they play with no server (away from home, or the server is down).
+ */
+@Composable
+private fun WithOfflineDownloads(modifier: Modifier, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    var route by remember { mutableStateOf<OfflineRoute?>(null) }
+    val hasDownloads = remember(route) { DownloadsFactory.hasDownloads(context) }
+    val owner = context as ViewModelStoreOwner
+    when (val r = route) {
+        null -> Box(modifier = Modifier.fillMaxSize()) {
+            content()
+            if (hasDownloads) {
+                TextButton(
+                    onClick = { route = OfflineRoute.Downloads },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                ) {
+                    Text("Downloads", color = BowtieColors.amber)
+                }
+            }
+        }
+        else -> {
+            val downloads: DownloadsViewModel = viewModel(
+                viewModelStoreOwner = owner,
+                key = "downloads-offline",
+                factory = remember { DownloadsFactory(context, client = null) },
+            )
+            when (r) {
+                is OfflineRoute.Downloads -> DownloadsScreen(
+                    viewModel = downloads,
+                    onPlay = { route = OfflineRoute.Player(it) },
+                    onBack = { route = null },
+                    backLabel = "Back",
+                    canRetry = false,
+                    modifier = modifier,
+                )
+                is OfflineRoute.Player -> OfflinePlayerScreen(
+                    item = r.item,
+                    file = app.bowtie.core.offline.OfflineDownloads(DownloadsFactory.downloadsRoot(context)).videoFile(r.item.key),
+                    viewModel = downloads,
+                    onBack = { route = OfflineRoute.Downloads },
+                    modifier = modifier,
+                )
+            }
         }
     }
 }
@@ -148,6 +227,12 @@ private fun ReadyShell(
         factory = factory,
     )
 
+    val downloadsViewModel: DownloadsViewModel = viewModel(
+        viewModelStoreOwner = owner,
+        key = "downloads-${client.server}",
+        factory = remember(client) { DownloadsFactory(context, client) },
+    )
+
     var route by remember(client.server) { mutableStateOf<ReadyRoute>(ReadyRoute.Channels) }
 
     when (val r = route) {
@@ -200,6 +285,27 @@ private fun ReadyShell(
                 onPlay = { start, at -> route = ReadyRoute.RecordingPlayer(start, at) },
                 onBack = { route = ReadyRoute.Channels },
                 continueWatching = continueWatchingViewModel,
+                downloads = downloadsViewModel,
+                onOpenDownloads = { route = ReadyRoute.Downloads },
+                modifier = modifier,
+            )
+        }
+        is ReadyRoute.Downloads -> {
+            DownloadsScreen(
+                viewModel = downloadsViewModel,
+                onPlay = { route = ReadyRoute.OfflinePlayer(it) },
+                onBack = { route = ReadyRoute.Recordings },
+                backLabel = "Recordings",
+                canRetry = true,
+                modifier = modifier,
+            )
+        }
+        is ReadyRoute.OfflinePlayer -> {
+            OfflinePlayerScreen(
+                item = r.item,
+                file = app.bowtie.core.offline.OfflineDownloads(DownloadsFactory.downloadsRoot(context)).videoFile(r.item.key),
+                viewModel = downloadsViewModel,
+                onBack = { route = ReadyRoute.Downloads },
                 modifier = modifier,
             )
         }
@@ -220,6 +326,7 @@ private fun ReadyShell(
                 user = user,
                 onBack = { route = ReadyRoute.Channels },
                 modifier = modifier,
+                onLeaveAccount = { downloadsViewModel.deleteAll() },
             )
         }
         is ReadyRoute.Player -> {

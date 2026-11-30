@@ -50,7 +50,9 @@ import app.bowtie.core.RecordingLogic
 import app.bowtie.core.RecordingLogic.Action
 import app.bowtie.core.RecordingRule
 import app.bowtie.core.RecordingLogic.Tab as RecTab
+import app.bowtie.core.offline.DownloadLogic
 import app.bowtie.core.vm.ContinueWatchingViewModel
+import app.bowtie.core.vm.DownloadsViewModel
 import app.bowtie.core.vm.RecordingsViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -72,9 +74,12 @@ fun RecordingsScreen(
     onPlay: (start: RecordingsViewModel.PlayStart, startAtSec: Int) -> Unit,
     onBack: () -> Unit,
     continueWatching: ContinueWatchingViewModel,
+    downloads: DownloadsViewModel,
+    onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val downloadState by downloads.state.collectAsStateWithLifecycle()
     val continueItems by continueWatching.items.collectAsStateWithLifecycle()
     val continueMessage by continueWatching.message.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -103,6 +108,16 @@ fun RecordingsScreen(
         snackbar.showSnackbar(msg)
         viewModel.clearMessage()
     }
+
+    LaunchedEffect(downloads) { downloads.refresh() }
+
+    LaunchedEffect(downloadState.message) {
+        val msg = downloadState.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(msg)
+        downloads.clearMessage()
+    }
+
+    fun download(r: Recording) = downloads.start(r)
 
     // Shown (incl. back from a recording or Recordings) and every return to the
     // foreground (ON_RESUME): wait for the player's last position save, then
@@ -168,8 +183,11 @@ fun RecordingsScreen(
                     text = "Recordings",
                     style = BowtieType.title,
                     color = BowtieColors.text,
-                    modifier = Modifier.padding(start = 4.dp),
+                    modifier = Modifier.padding(start = 4.dp).weight(1f),
                 )
+                TextButton(onClick = onOpenDownloads) {
+                    Text("Downloads", color = BowtieColors.amber)
+                }
             }
 
             if (continueItems.isNotEmpty()) {
@@ -273,6 +291,8 @@ fun RecordingsScreen(
                                         recording = r,
                                         onClick = { if (Action.Play in RecordingLogic.actions(r)) play(r) },
                                         onAction = { perform(r, it) },
+                                        downloadLabel = downloadLabel(r, downloadState.preparing[r.id], downloads.itemFor(r.id)),
+                                        onDownload = { download(r) },
                                     )
                                     HorizontalDivider(color = BowtieColors.line)
                                 }
@@ -355,6 +375,17 @@ fun RecordingsScreen(
     }
 }
 
+private const val DOWNLOAD = "Download"
+
+/** The row's download button: Download, Preparing 42%, Downloading or Downloaded; null when it can't be downloaded. */
+private fun downloadLabel(r: Recording, preparing: Double?, item: DownloadsViewModel.Item?): String? = when {
+    preparing != null -> DownloadLogic.preparingLabel(preparing)
+    item?.playable == true -> "Downloaded"
+    item != null && !DownloadLogic.canRetry(item.download, item.transfer) -> "Downloading"
+    DownloadLogic.canDownload(r) -> DOWNLOAD
+    else -> null
+}
+
 private fun emptyCopy(tab: RecTab): String = when (tab) {
     RecTab.Upcoming -> "Nothing set to record. Press and hold a channel to record what's on."
     RecTab.Recorded -> "No recordings yet."
@@ -393,6 +424,9 @@ private fun RecordingRow(
     recording: Recording,
     onClick: () -> Unit,
     onAction: (Action) -> Unit,
+    /** Download button text; null hides it. Enabled only for "Download". */
+    downloadLabel: String? = null,
+    onDownload: () -> Unit = {},
 ) {
     val actions = RecordingLogic.actions(recording)
     Column(
@@ -430,14 +464,20 @@ private fun RecordingRow(
             }
         }
 
-        if (actions.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (actions.isNotEmpty() || downloadLabel != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 actions.forEach { action ->
                     TextButton(onClick = { onAction(action) }) {
                         Text(
                             text = RecordingLogic.actionLabel(recording, action),
                             color = if (action == Action.Delete) BowtieColors.alert else BowtieColors.amber,
                         )
+                    }
+                }
+                if (downloadLabel != null) {
+                    val enabled = downloadLabel == DOWNLOAD
+                    TextButton(onClick = onDownload, enabled = enabled) {
+                        Text(downloadLabel, color = if (enabled) BowtieColors.amber else BowtieColors.dim)
                     }
                 }
             }

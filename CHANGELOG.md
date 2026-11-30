@@ -9,6 +9,49 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Signed-in devices in the web app.** Account now lists every phone,
+  computer and TV signed in to your account (name, browser or app, address,
+  last activity), with Sign out for each, "Sign out other devices" and
+  "Sign out everywhere". A device you sign out loses access at once, not
+  after 15 minutes. New API: `GET /api/v1/me/sessions`,
+  `DELETE /api/v1/me/sessions/{id}`, `POST /api/v1/me/sessions/sign-out-others`;
+  login accepts an optional `deviceName`.
+- **Change password in the web app** (Account → Change password), with an
+  8-character minimum and a confirmation field. This browser stays signed in.
+- **Live captions are back.** The broadcast's closed captions (CC1) now stay
+  in the video and every player shows them from there: the CC button on the
+  web, the subtitles menu on iPhone, iPad, Apple TV and Mac, the captions
+  button on Android and Windows, and the Roku's own caption setting. There's
+  no separate caption stream any more, so a gap between captions can't hold
+  up the picture, the problem that turned them off in 0.24.0. They need a
+  software, NVENC or VAAPI (FFmpeg 6 or newer) encoder; Quick Sync and
+  VideoToolbox servers don't show captions yet. With `BOWTIE_MULTITRACK=off`
+  the server no longer announces them to players.
+- **Download recordings to watch offline (web, and the server side for the
+  apps).** Recordings has a **Download** button on every recording you can
+  play: the server prepares one MP4 (the recording's own video and stereo
+  audio, copied without re-encoding, so it takes seconds) and your browser
+  saves it. Downloads resume if they're interrupted. The phone and tablet
+  apps will use the same `POST /api/v1/recordings/{id}/download` endpoint.
+  Prepared copies are deleted after 3 days unused, and first when disk is
+  low. Design: `docs/superpowers/specs/2026-11-30-offline-downloads-design.md`.
+- **Android phones and tablets: download recordings and watch them
+  offline.** Recorded recordings have a **Download** button; the download
+  runs in the background with a notification (Wi-Fi only unless you turn on
+  **Download over mobile data** in Settings) and resumes after a dropped
+  connection. **Downloads** in Recordings lists them with progress; they play
+  from the file with skip-ad markers, and your position is sent to the server
+  when it's reachable again. Downloads also open from the Connect and Sign in
+  screens and from "Can't reach your server", so they play away from home. Signing out or
+  changing server removes them.
+- **iPhone and iPad: download recordings and watch them offline.** Swipe a
+  recording (or long-press it) and choose **Download**; the download runs in
+  the background, even with Bowtie closed, and waits for Wi-Fi unless you turn
+  on **Download over mobile data** in Settings. **Downloads** in Recordings
+  lists them with progress; they play from the file with Skip ad, and your
+  position goes to the server when it's reachable again. Downloads also open
+  from the Connect and Sign in screens. Signing out removes them, and they
+  aren't included in iCloud backups.
 - **"Still watching?" in every app.** Live TV paused for 15 minutes, or
   playing for 4 hours with no button press, tap or mouse movement, asks
   "Still watching?". With no answer in 60 seconds, playback stops and the
@@ -16,8 +59,64 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   its tiles. Same rules on web, Roku, Android phone and TV, iPhone, iPad,
   Apple TV, Mac, Windows and Xbox.
 
+### Security
+
+- **Safer TV quick sign-in approval.** The approve screen now shows the
+  address the TV asked from and how long ago, warns never to approve a code
+  someone sent you, and warns again when the TV is on a different network
+  than the approving browser. An approved TV appears in the device list
+  under its own name, so a wrongly approved one can be signed out.
+- **Server: sign-in can no longer be used to overload the server.** After
+  20 failed sign-ins from one address, or 10 for one username, within 15
+  minutes, sign-in answers "too many attempts" until the window passes.
+  Only a few password checks run at once, unknown usernames take as long
+  to reject as wrong passwords, JSON request bodies are capped at 1 MiB,
+  and connections that send headers slowly or sit idle are closed.
+- **Server: new passwords must be at least 8 characters.** Existing
+  shorter passwords still sign in.
+- **Changing a password signs out the account's other devices.** Changing
+  your own password, or an admin resetting it, now ends every session of
+  that account, including access tokens already handed out. The device you
+  changed it on stays signed in (the server returns it a new token pair;
+  the iOS and Android apps use it). Older app builds on that device are
+  asked to sign in again.
+- **Role changes and account deletion take effect at once.** Demoting or
+  deleting a user ends their sessions, and admin pages check the user's
+  current role in the database instead of the role written in their token,
+  so a removed admin no longer keeps admin access for up to 15 minutes.
+- **Only you (or an admin) can stop your stream.** Any signed-in account
+  could stop, or keep alive, another person's stream by its viewer ID, and
+  the "all tuners in use" reply handed those IDs to every account. Stopping
+  or heartbeating a stream with a sign-in now requires that it's yours or
+  that you're an admin (others get 403), and non-admins no longer see other
+  viewers' IDs in that reply.
+
 ### Fixed
 
+- **Live TV: no more frozen picture after a bad timestamp or a short
+  dropout.** A single corrupt timestamp in a weak broadcast used to freeze
+  the picture for as long as the timestamp was off (up to several seconds)
+  and push live further behind; ad-break timestamp jumps and short signal
+  dropouts did the same on a smaller scale. Bowtie now closes these jumps on
+  every video and audio track alike, so the picture keeps moving, the audio
+  stays in sync, and a dropout is skipped instead of replayed as a still
+  frame.
+- **"All tuners in use" while no one is watching.** After you left or
+  changed a channel, its tuner stayed held for about a minute, so flipping
+  through channels or a recording starting just then could fail with "all
+  tuners in use". Now, when every tuner is busy, Bowtie first frees the ones
+  nobody is watching and tries again. Channels someone is still watching or
+  recording are never taken.
+- **Android: live TV stops when you leave the app.** Pressing Home on Fire TV
+  or Android TV, locking the phone, or switching apps without Picture in
+  Picture left the channel playing in the background and kept a tuner busy
+  until Android closed the app. Live TV now stops and frees the tuner, and
+  the same channel starts again when you come back. Picture in Picture on
+  phones keeps playing as before.
+- **Android: Bowtie pauses for calls and other apps' audio.** Live TV and
+  recordings now take audio focus, so they no longer play over a phone call
+  or another app's music.
+- Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
 - **Live TV recovers by itself.** When a stream stops (network drop, the
   server restarting, a phone or tab waking from sleep, the server ending the
   stream), the player now reconnects with a fresh session, up to twice,

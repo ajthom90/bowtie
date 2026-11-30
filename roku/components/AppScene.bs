@@ -1,8 +1,9 @@
 ' App root: phase routing per A2.
 ' registry server? no → Connect. Server, no refresh → Login (once ApiTask is ready).
 ' Refresh present → Checking (enqueue doRefresh; NEVER straight to Home).
-' Refresh ok → Home. Refresh fail → Login (server kept).
-' Home → Settings / Recordings / Player; Settings change-server → Connect; sign-out → Login.
+' Refresh ok → Home. Server refused the token (401) → Login (server kept).
+' No answer / 5xx → Offline (token kept): Try again, or Change server.
+' Home → Settings / Recordings / Guide / Player; Guide → Player → Guide; Settings change-server → Connect; sign-out → Login.
 ' Home's Continue watching → Recordings, playing that recording → Home.
 ' A3: phase changes never orphan a live viewer (PlayerScene teardown on hide).
 ' Pairing (set up from a phone): each arrival at Connect starts a fresh
@@ -21,8 +22,16 @@ sub init()
     m.homeScene = m.top.findNode("homeScene")
     m.settingsScene = m.top.findNode("settingsScene")
     m.recordingsScene = m.top.findNode("recordingsScene")
+    m.guideScene = m.top.findNode("guideScene")
+    ' Where the player goes back to: "home", or "guide" when the grid
+    ' guide started it.
+    m.playerReturn = "home"
     m.playerScene = m.top.findNode("playerScene")
     m.checkingSpinner = m.top.findNode("checkingSpinner")
+    m.offlineGroup = m.top.findNode("offlineGroup")
+    m.offlineButtons = m.top.findNode("offlineButtons")
+    m.offlineButtons.buttons = ["Try again", "Change server"]
+    m.offlineButtons.observeField("buttonSelected", "onOfflineButton")
 
     m.phase = "connect"
     m.bootRefreshId = "boot-refresh"
@@ -43,6 +52,7 @@ sub init()
     m.homeScene.apiTask = m.apiTask
     m.settingsScene.apiTask = m.apiTask
     m.recordingsScene.apiTask = m.apiTask
+    m.guideScene.apiTask = m.apiTask
     m.playerScene.apiTask = m.apiTask
 
     m.connectScene.observeField("connected", "onConnected")
@@ -51,6 +61,9 @@ sub init()
     m.homeScene.observeField("openSettings", "onOpenSettings")
     m.homeScene.observeField("selectedChannel", "onSelectedChannel")
     m.homeScene.observeField("openRecordings", "onOpenRecordings")
+    m.homeScene.observeField("openGuide", "onOpenGuide")
+    m.guideScene.observeField("closed", "onGuideClosed")
+    m.guideScene.observeField("selectedChannel", "onGuideSelectedChannel")
     m.homeScene.observeField("resumeRecording", "onResumeRecording")
     m.recordingsScene.observeField("closed", "onRecordingsClosed")
     m.settingsScene.observeField("closed", "onSettingsClosed")
@@ -120,10 +133,32 @@ sub onApiResponse()
     if resp.id = m.bootRefreshId
         if resp.ok = true
             showHome()
-        else
-            ' Refresh fail → Login (server kept).
+        else if isRefusal(resp)
+            ' The server refused the token → Login (server kept).
             setPhase("login")
+        else
+            ' No answer / 5xx: the token is kept, so don't ask for a sign-in.
+            setPhase("offline")
         end if
+    end if
+end sub
+
+function isRefusal(resp as object) as boolean
+    if resp.error = invalid or resp.error.code = invalid then return false
+    return resp.error.code = 401
+end function
+
+sub onOfflineButton()
+    if m.phase <> "offline" then return
+    if m.offlineButtons.buttonSelected = 0
+        ' Try again: back to Checking and re-run the boot refresh.
+        setPhase("checking")
+        enqueueBootRefresh()
+    else
+        ' Change server: the same as Login's (clears the saved sign-in).
+        bowtie.registry.clearAll()
+        m.serverUrl = ""
+        setPhase("connect")
     end if
 end sub
 
@@ -178,6 +213,19 @@ end sub
 sub onSelectedChannel()
     ch = m.homeScene.selectedChannel
     if ch = invalid then return
+    m.playerReturn = "home"
+    playChannel(ch)
+end sub
+
+' Watch now in the grid guide: play it, and come back to the guide.
+sub onGuideSelectedChannel()
+    ch = m.guideScene.selectedChannel
+    if ch = invalid then return
+    m.playerReturn = "guide"
+    playChannel(ch)
+end sub
+
+sub playChannel(ch as object)
     name = ""
     gn = ""
     cid = 0
@@ -197,6 +245,16 @@ sub onSelectedChannel()
     m.playerScene.channels = channels
     m.playerScene.guide = guide
     setPhase("player")
+end sub
+
+sub onOpenGuide()
+    if m.homeScene.openGuide <> true then return
+    setPhase("guide")
+end sub
+
+sub onGuideClosed()
+    if m.guideScene.closed <> true then return
+    setPhase("home")
 end sub
 
 sub onOpenRecordings()
@@ -231,7 +289,13 @@ end sub
 
 sub onPlayerClosed()
     if m.playerScene.closed <> true then return
-    setPhase("home")
+    back = m.playerReturn
+    m.playerReturn = "home"
+    if back = "guide"
+        setPhase("guide")
+    else
+        setPhase("home")
+    end if
 end sub
 
 sub onPlayerChannelsStale()
@@ -272,12 +336,14 @@ sub setPhase(phase as string)
     m.phase = phase
 
     m.checkingGroup.visible = false
+    m.offlineGroup.visible = false
     m.connectScene.visible = false
     m.loginScene.visible = false
     m.homeScene.visible = false
     m.settingsScene.visible = false
     ' Hiding Recordings saves any playback position (its onVisible teardown).
     m.recordingsScene.visible = false
+    m.guideScene.visible = false
     ' Hide player when leaving so its onVisible teardown DELETEs (A3).
     if phase <> "player"
         m.playerScene.visible = false
@@ -300,6 +366,10 @@ sub setPhase(phase as string)
         if m.checkingSpinner <> invalid
             m.checkingSpinner.control = "start"
         end if
+    else if phase = "offline"
+        m.offlineGroup.visible = true
+        m.offlineButtons.focusButton = 0
+        m.offlineButtons.setFocus(true)
     else if phase = "home"
         m.homeScene.visible = true
         m.homeScene.setFocus(true)
@@ -310,6 +380,9 @@ sub setPhase(phase as string)
     else if phase = "recordings"
         m.recordingsScene.visible = true
         m.recordingsScene.setFocus(true)
+    else if phase = "guide"
+        m.guideScene.visible = true
+        m.guideScene.setFocus(true)
     else if phase = "player"
         m.playerScene.visible = true
         m.playerScene.setFocus(true)
