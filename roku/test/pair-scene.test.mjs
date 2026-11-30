@@ -83,6 +83,6 @@ test('QrCode encodes once per text change', () => {
 });
 
 test('deploy script sideloads with digest auth', () => {
-    assert.match(read('package.json'), /"deploy": "npm run package && \.\/scripts\/deploy\.sh"/);
+    assert.match(read('package.json'), /"deploy": "npm run package:dev && \.\/scripts\/deploy\.sh"/);
     assert.match(read('scripts/deploy.sh'), /--digest/);
 });

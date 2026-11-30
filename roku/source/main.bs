@@ -5,7 +5,10 @@ sub Main(args as object)
 
     ' Launch SelfTestScene when ExternalControl passes selftest=1:
     '   curl "http://<roku-ip>:8060/launch/dev?selftest=1"
+    ' Development builds only (npm run package:dev); store builds leave the
+    ' self-test scene out of the package.
     sceneName = "AppScene"
+#if DEV_TOOLS
     if args <> invalid
         selftest = args.selftest
         if selftest = invalid and args.DoesExist("selftest")
@@ -21,15 +24,27 @@ sub Main(args as object)
             end if
         end if
     end if
+#end if
 
     scene = screen.CreateScene(sceneName)
     screen.show()
+
+    ' Memory Monitor (Roku certification, OS 15.1+): ask for low-memory
+    ' warnings so the firmware knows the app listens for them.
+    memoryMonitor = CreateObject("roAppMemoryMonitor")
+    if memoryMonitor <> invalid
+        memoryMonitor.setMessagePort(m.port)
+        memoryMonitor.enableMemoryWarningEvent(true)
+    end if
 
     while true
         msg = wait(0, m.port)
         msgType = type(msg)
         if msgType = "roSGScreenEvent"
             if msg.isScreenClosed() then return
+        else if msgType = "roAppMemoryNotificationEvent"
+            ' Nothing large is cached on this thread; note it for the debug log.
+            print "[Bowtie] low memory warning"
         end if
     end while
 end sub

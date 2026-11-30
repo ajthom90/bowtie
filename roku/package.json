@@ -8,7 +8,8 @@
     "lint": "bslint --severity error",
     "package": "bsc && rm -f out/bowtie-roku.zip && cd out/staging && zip -r ../bowtie-roku.zip .",
     "test": "bsc && node --test \"test/*.test.mjs\"",
-    "deploy": "npm run package && ./scripts/deploy.sh"
+    "package:dev": "bsc --project bsconfig.dev.json && sed -i.bak 's/DEV_TOOLS=false/DEV_TOOLS=true/' out/staging/manifest && rm -f out/staging/manifest.bak && rm -f out/bowtie-roku.zip && cd out/staging && zip -r ../bowtie-roku.zip .",
+    "deploy": "npm run package:dev && ./scripts/deploy.sh"
   },
   "devDependencies": {
     "@rokucommunity/brs": "0.47.6",

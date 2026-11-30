@@ -1232,6 +1232,7 @@ end sub
 
 sub showEmpty()
     setLoading(false)
+    m.top.settled = true
     m.emptyLabel.text = EMPTY_COPY
     m.emptyLabel.visible = true
     m.errorGroup.visible = false
@@ -1244,6 +1245,7 @@ end sub
 
 sub showError(message as string)
     setLoading(false)
+    m.top.settled = true
     m.emptyLabel.visible = false
     m.errorGroup.visible = true
     m.errorLabel.text = message
@@ -1276,6 +1278,7 @@ sub showList()
     end if
     m.focusContinueOnShow = false
     m.focusFiltersOnShow = false
+    m.top.settled = true
 end sub
 
 sub setLoading(on as boolean)

@@ -1205,12 +1205,14 @@ function onKeyEvent(key as string, press as boolean) as boolean
         return true
     end if
 
+#if DEV_TOOLS
     if key = "info" or key = "display"
-        ' Toggle debug overlay
+        ' Toggle debug overlay (development builds only)
         m.top.showDebug = (m.top.showDebug <> true)
         updateDebugOverlay()
         return true
     end if
+#end if
 
     return false
 end function

@@ -3,12 +3,19 @@
   "files": [
     "manifest",
     "source/**/*",
+    "!source/tests/**/*",
     "components/**/*",
+    "!components/SelfTestScene.*",
     "images/**/*"
   ],
   "stagingDir": "out/staging",
   "retainStagingDir": true,
   "createPackage": false,
   "sourceMap": false,
-  "diagnosticFilters": []
+  "diagnosticFilters": [],
+  "manifest": {
+    "bs_const": {
+      "DEV_TOOLS": false
+    }
+  }
 }

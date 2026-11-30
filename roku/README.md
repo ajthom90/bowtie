@@ -22,7 +22,8 @@ cd roku
 npm ci
 npx bsc                          # transpile .bs → out/staging
 npx bslint --severity error
-npm run package                  # out/bowtie-roku.zip (staging contents at zip root)
+npm run package                  # store build: out/bowtie-roku.zip (staging contents at zip root)
+npm run package:dev              # development build: adds SelfTestScene and the debug overlay
 ```
 
 Or from the repo root:
@@ -62,6 +63,10 @@ SelfTestScene runs AuthState, GuideLogic, and BowtieClient fixture suites
 ```bash
 curl "http://<roku-ip>:8060/launch/dev?selftest=1"
 ```
+
+Development builds only (`npm run package:dev`, which `npm run deploy` uses):
+the store build sets `bs_const=DEV_TOOLS=false`, leaves `SelfTestScene` and
+`source/tests/` out of the package and ignores `selftest=1`.
 
 (`supports_input_launch=1` is set in the channel manifest.)
 
@@ -233,7 +238,7 @@ saved. "Down: sleep timer" shows for a few seconds when playback starts.
 | Up / Down | Zap previous / next channel (400 ms debounce, session-replace) |
 | Right | **Options** dialog: quality (profiles filtered by `user.maxQuality`) and **Sleep timer**. `*` is left to the system menu (audio tracks, closed captioning; Roku TVs add picture settings). |
 | OK while **Still watching?** shows | Keep watching (instead of pausing) |
-| Info / Display | Toggle debug overlay |
+| Info / Display | Toggle debug overlay (development builds only) |
 
 ### Sleep timer
 
@@ -274,7 +279,7 @@ errors: empty auth allowlist until on-device capture; otherwise bounded retry
 
 ### Debug overlay
 
-Amber strip at the bottom (off by default; set `showDebug` to `true` in `components/PlayerScene.xml` for sideload validation) shows:
+Amber strip at the bottom (development builds only; off by default, Info toggles it, or set `showDebug` to `true` in `components/PlayerScene.xml` for sideload validation) shows:
 
 ```text
 Video state=… errorCode=… errorMsg=…
