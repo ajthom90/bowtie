@@ -7,6 +7,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
+
 ## [0.26.1] — 2026-10-14
 
 ### Added

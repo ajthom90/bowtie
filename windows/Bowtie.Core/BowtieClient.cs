@@ -125,7 +125,10 @@ public sealed class BowtieClient
 
     /// <summary>
     /// Rotate the stored refresh token into a live session. Throws
-    /// <see cref="UnauthorizedException"/> when there is none or it was refused.
+    /// <see cref="UnauthorizedException"/> when there is none or it was refused
+    /// (the token is then cleared). No answer throws <see cref="NetworkException"/>
+    /// and any other failure (5xx, a proxy's page) <see cref="ServerException"/>;
+    /// both keep the token.
     /// </summary>
     public async Task<User> BootstrapFromStoredTokenAsync(CancellationToken ct = default)
     {
@@ -356,23 +359,11 @@ public sealed class BowtieClient
 
             var rt = _store.LoadRefreshToken();
             if (rt == null) throw new UnauthorizedException();
-            try
-            {
-                await PerformRefreshAsync(rt, ct).ConfigureAwait(false);
-            }
-            catch (UnauthorizedException)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                EndSession();
-                throw new UnauthorizedException();
-            }
+            // Only a refusal (UnauthorizedException, session already ended)
+            // signs out. No answer or a server error keeps the token so the
+            // next request can try again: a flaky link or a server reboot
+            // must not lose the saved sign-in.
+            await PerformRefreshAsync(rt, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -395,15 +386,44 @@ public sealed class BowtieClient
         }
         using (response)
         {
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            string body;
+            try
             {
+                body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (IsTransport(e, ct))
+            {
+                throw new NetworkException(e);
+            }
+            var status = (int)response.StatusCode;
+            if (status == 401)
+            {
+                // The server refused the token: expired, revoked or reused.
                 EndSession();
                 throw new UnauthorizedException();
             }
-            ApplyTokens(BowtieJson.Deserialize<TokenPair>(body));
+            if (!response.IsSuccessStatusCode)
+            {
+                // 5xx, 429, a proxy's error page: the token may still be good.
+                throw RefreshFailed(status, body);
+            }
+            TokenPair pair;
+            try
+            {
+                pair = BowtieJson.Deserialize<TokenPair>(body);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                throw RefreshFailed(status, body);
+            }
+            ApplyTokens(pair);
         }
     }
+
+    private static ServerException RefreshFailed(int status, string body) =>
+        ErrorMessage(body) is { } message
+            ? new ServerException(status, message)
+            : new ServerException(status, body.Length > 0 ? $"HTTP {status}: {body}" : $"HTTP {status}", hasServerMessage: false);
 
     // ── HTTP helpers ────────────────────────────────────────────────────────
 
