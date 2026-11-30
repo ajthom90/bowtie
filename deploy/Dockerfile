@@ -6,7 +6,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Vite / React web UI → server/internal/web/dist
 # ---------------------------------------------------------------------------
-FROM node:22-slim AS web
+FROM node:26-slim AS web
 
 WORKDIR /src
 
