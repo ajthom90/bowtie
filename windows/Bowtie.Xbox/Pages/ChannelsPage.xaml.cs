@@ -331,6 +331,8 @@ namespace BowtieXbox.Pages
             FocusList();
         }
 
+        private void OnGuide(object sender, RoutedEventArgs e) => Frame.Navigate(typeof(GuidePage));
+
         private async void OnRefresh(object sender, RoutedEventArgs e)
         {
             if (_vm == null) return;

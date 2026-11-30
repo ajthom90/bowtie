@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Grid guide: channels down, time across (the system TimeGrid), 12 hours
+     from the current half hour. OK (or *) on a program opens a dialog: Watch
+     now (on air and a tuner free), Record, Record series. Back returns Home.
+     Pure logic lives in source/lib/GuideGrid.bs. -->
+<component name="GuideScene" extends="Group">
+    <interface>
+        <field id="apiTask" type="node" />
+        <!-- Back to home. -->
+        <field id="closed" type="boolean" alwaysNotify="true" value="false" />
+        <!-- Channel AA selected for play, the shape HomeScene sends:
+             {id, guideNumber, name, index, channels, guide}. -->
+        <field id="selectedChannel" type="assocarray" alwaysNotify="true" />
+    </interface>
+    <script type="text/brightscript" uri="GuideScene.bs" />
+    <children>
+        <Rectangle
+            id="background"
+            width="1920"
+            height="1080"
+            color="0x101418FF"
+        />
+
+        <Label
+            id="titleLabel"
+            translation="[80, 40]"
+            width="800"
+            height="56"
+            text="Guide"
+            horizAlign="left"
+            vertAlign="center"
+            color="0xF2EFE8FF"
+            font="font:LargeBoldSystemFont"
+        />
+        <Label
+            id="hintLabel"
+            translation="[880, 40]"
+            width="960"
+            height="56"
+            text="OK to watch or record"
+            horizAlign="right"
+            vertAlign="center"
+            color="0x9BA5AEFF"
+            font="font:SmallSystemFont"
+        />
+
+        <!-- Loading -->
+        <Group id="loadingGroup" visible="false">
+            <BusySpinner
+                id="loadingSpinner"
+                translation="[920, 480]"
+                visible="true"
+                control="stop"
+            />
+            <Label
+                id="loadingLabel"
+                translation="[0, 560]"
+                width="1920"
+                height="40"
+                text="Loading the guide…"
+                horizAlign="center"
+                color="0x9BA5AEFF"
+                font="font:MediumSystemFont"
+            />
+        </Group>
+
+        <!-- Empty or failed: the words and Try again. -->
+        <Group id="messageGroup" visible="false">
+            <Label
+                id="messageLabel"
+                translation="[200, 420]"
+                width="1520"
+                height="80"
+                text=""
+                horizAlign="center"
+                vertAlign="center"
+                color="0x9BA5AEFF"
+                font="font:MediumSystemFont"
+                wrap="true"
+            />
+            <Button
+                id="retryButton"
+                translation="[760, 540]"
+                text="Try again"
+                minWidth="400"
+                height="56"
+            />
+        </Group>
+
+        <!-- The grid. contentStartTime and the content are set from the
+             guide response; program blocks carry playStart/playDuration in
+             seconds since the epoch. -->
+        <TimeGrid
+            id="grid"
+            translation="[80, 136]"
+            numRows="6"
+            duration="7200"
+            channelInfoWidth="360"
+            automaticLoadingDataFeedback="false"
+            fillProgramGaps="true"
+            showPastTimeScreen="true"
+            focusBitmapUri="pkg:/images/focus_amber.9.png"
+            visible="false"
+        />
+
+        <!-- Keep the on-air shading and the recording marks current. -->
+        <Timer
+            id="refreshTimer"
+            duration="300"
+            repeat="true"
+        />
+    </children>
+</component>
