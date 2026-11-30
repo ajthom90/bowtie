@@ -75,6 +75,7 @@
         <HomeScene id="homeScene" visible="false" />
         <SettingsScene id="settingsScene" visible="false" />
         <RecordingsScene id="recordingsScene" visible="false" />
+        <GuideScene id="guideScene" visible="false" />
         <PlayerScene id="playerScene" visible="false" />
     </children>
 </component>

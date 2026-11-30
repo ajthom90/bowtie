@@ -19,8 +19,25 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   VideoToolbox servers don't show captions yet. With `BOWTIE_MULTITRACK=off`
   the server no longer announces them to players.
 
+### Security
+
+- **Server: sign-in can no longer be used to overload the server.** After
+  20 failed sign-ins from one address, or 10 for one username, within 15
+  minutes, sign-in answers "too many attempts" until the window passes.
+  Only a few password checks run at once, unknown usernames take as long
+  to reject as wrong passwords, JSON request bodies are capped at 1 MiB,
+  and connections that send headers slowly or sit idle are closed.
+- **Server: new passwords must be at least 8 characters.** Existing
+  shorter passwords still sign in.
+
 ### Fixed
 
+- **"All tuners in use" while no one is watching.** After you left or
+  changed a channel, its tuner stayed held for about a minute, so flipping
+  through channels or a recording starting just then could fail with "all
+  tuners in use". Now, when every tuner is busy, Bowtie first frees the ones
+  nobody is watching and tries again. Channels someone is still watching or
+  recording are never taken.
 - **Android: live TV stops when you leave the app.** Pressing Home on Fire TV
   or Android TV, locking the phone, or switching apps without Picture in
   Picture left the channel playing in the background and kept a tuner busy
@@ -31,6 +48,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   recordings now take audio focus, so they no longer play over a phone call
   or another app's music.
 - Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
+
+### Security
+
+- **Only you (or an admin) can stop your stream.** Any signed-in account
+  could stop, or keep alive, another person's stream by its viewer ID, and
+  the "all tuners in use" reply handed those IDs to every account. Stopping
+  or heartbeating a stream with a sign-in now requires that it's yours or
+  that you're an admin (others get 403), and non-admins no longer see other
+  viewers' IDs in that reply.
 
 ## [0.26.1] — 2026-10-14
 
