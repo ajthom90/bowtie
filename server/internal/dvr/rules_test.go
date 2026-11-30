@@ -158,3 +158,48 @@ func TestReconcileRule(t *testing.T) {
 		}
 	}
 }
+
+// A show without episode data (news, talk) shares one series-level SH ID
+// across every airing; the rule must record each airing, not just the first.
+func TestApplyRulesRecordsEveryAiringOfSeriesLevelID(t *testing.T) {
+	e := newEnv(t)
+	for g, c := range e.chans {
+		_ = e.st.UpdateChannel(c.ID, true, "e"+g)
+	}
+	day := func(d int) time.Time { return t0.Add(time.Duration(d)*24*time.Hour + time.Hour) }
+	var progs []store.Program
+	for d := 0; d < 3; d++ {
+		progs = append(progs, store.Program{EPGChannelID: "e5.1", Start: day(d), Stop: day(d).Add(30 * time.Minute),
+			Title: "Evening News", ProgramID: "SH012345670000", SeriesID: "SH01234567", IsNew: true})
+	}
+	_ = e.st.ReplaceEPG("sd", []store.EPGChannel{{ID: "e5.1", Source: "sd"}}, progs)
+	_, _ = e.st.CreateRule(store.RecordingRule{UserID: 1, Title: "Evening News", SeriesID: "SH01234567", CreatedAt: t0})
+	if n := e.svc.ApplyRules(); n != 3 {
+		t.Fatalf("scheduled %d, want 3 (one per airing)", n)
+	}
+	if n := e.svc.ApplyRules(); n != 0 {
+		t.Fatalf("second pass scheduled %d duplicates", n)
+	}
+	// A ready recording of the show doesn't block later airings either.
+	recs, _ := e.st.ListRecordings(store.RecScheduled)
+	r := recs[0]
+	r.State = store.RecReady
+	_ = e.st.UpdateRecording(r)
+	progs = append(progs, store.Program{EPGChannelID: "e5.1", Start: day(3), Stop: day(3).Add(30 * time.Minute),
+		Title: "Evening News", ProgramID: "SH012345670000", SeriesID: "SH01234567", IsNew: true})
+	_ = e.st.ReplaceEPG("sd", []store.EPGChannel{{ID: "e5.1", Source: "sd"}}, progs)
+	if n := e.svc.ApplyRules(); n != 1 {
+		t.Fatalf("new airing after a ready recording: scheduled %d, want 1", n)
+	}
+}
+
+func TestEpisodeKey(t *testing.T) {
+	for id, want := range map[string]string{
+		"EP012345670012": "EP012345670012", "MV000123450000": "MV000123450000",
+		"SH012345670000": "", "SP003456780000": "", "": "",
+	} {
+		if got := episodeKey(id); got != want {
+			t.Errorf("episodeKey(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

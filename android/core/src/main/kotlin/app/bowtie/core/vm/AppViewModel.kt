@@ -3,12 +3,15 @@ package app.bowtie.core.vm
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.bowtie.core.BowtieClient
+import app.bowtie.core.BowtieError
 import app.bowtie.core.ServerUrl
 import app.bowtie.core.TokenStore
 import app.bowtie.core.User
 import app.bowtie.core.pairing.LanAddress
 import app.bowtie.core.pairing.PairingCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +25,8 @@ import okhttp3.OkHttpClient
  * Phase transitions:
  * - fresh store → [Phase.Connect]
  * - stored server, no token → [Phase.Login]
- * - stored server + token → [Phase.Checking] → [start] → [Phase.Ready] | [Phase.Login]
+ * - stored server + token → [Phase.Checking] → [start] → [Phase.Ready] | [Phase.Login] | [Phase.Unreachable]
+ * - [Phase.Unreachable] → [retry] → [Phase.Checking]
  */
 class AppViewModel(
     private val store: TokenStore,
@@ -36,6 +40,13 @@ class AppViewModel(
         data object Connect : Phase()
         data object Login : Phase()
         data object Checking : Phase()
+
+        /**
+         * The stored sign-in couldn't be checked (no connection, server
+         * rebooting, 5xx). The refresh token is kept; offer Try again
+         * ([retry]) and Change server ([changeServer]).
+         */
+        data object Unreachable : Phase()
         data class Ready(val user: User) : Phase()
     }
 
@@ -103,22 +114,39 @@ class AppViewModel(
         if (pairingLazy.isInitialized()) pairing.stop()
     }
 
+    private var startJob: Job? = null
+
     /**
      * Bootstrap from a stored refresh token while in [Phase.Checking].
-     * Success → [Phase.Ready]; failure → [Phase.Login] (server kept).
+     * Success → [Phase.Ready]; the server refused the token → [Phase.Login]
+     * (server kept); any other failure → [Phase.Unreachable] (token kept).
      */
     fun start() {
         if (_phase.value !is Phase.Checking) return
+        if (startJob?.isActive == true) return
         val c = client ?: return
-        workScope.launch {
-            try {
+        startJob = workScope.launch {
+            val next = try {
                 val user = c.bootstrapFromStoredToken()
                 stopPairing()
-                _phase.value = Phase.Ready(user)
+                Phase.Ready(user)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: BowtieError.Unauthorized) {
+                Phase.Login
             } catch (_: Exception) {
-                _phase.value = Phase.Login
+                Phase.Unreachable
             }
+            // Change server / sign-in may have moved on while we waited.
+            if (_phase.value is Phase.Checking && client === c) _phase.value = next
         }
+    }
+
+    /** From [Phase.Unreachable]: check the stored sign-in again. */
+    fun retry() {
+        if (_phase.value !is Phase.Unreachable) return
+        _phase.value = Phase.Checking
+        start()
     }
 
     suspend fun signIn(username: String, password: String) {

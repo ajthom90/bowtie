@@ -25,12 +25,18 @@
 
 .PARAMETER Label
   Text used in file names (defaults to the version).
+
+.PARAMETER RequireStore
+  Fail unless all three Store identity values are set, so the unsigned
+  .msixupload for Partner Center is always built. Tagged releases pass this:
+  Windows ships through the Microsoft Store, which signs the packages.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Label = $Version,
     [string]$PfxPath = "",
     [string]$PfxPassword = "",
+    [switch]$RequireStore,
     [string[]]$Platforms = @("x64", "ARM64"),
     [string]$StoreIdentityName = $env:WINDOWS_STORE_IDENTITY_NAME,
     [string]$StorePublisher = $env:WINDOWS_STORE_PUBLISHER,
@@ -60,6 +66,9 @@ if ($hasStoreName) {
 }
 if ($hasStorePublisher -and -not $StorePublisher.StartsWith('CN=', [StringComparison]::Ordinal)) {
     throw "StorePublisher must start with 'CN='; copy Package/Identity/Publisher from Partner Center."
+}
+if ($RequireStore -and -not $buildStore) {
+    throw "-RequireStore: set all three WINDOWS_STORE_* identity values (or Store parameters) so the Partner Center upload is built."
 }
 if (-not $buildStore) {
     Write-Host "Skipping Store upload: set all three WINDOWS_STORE_* identity values (or Store parameters) to enable it."
@@ -100,6 +109,9 @@ Write-Host "Windows SDK tools: $($sdkBin.FullName)"
 $certDir = Join-Path $out "cert"
 New-Item -ItemType Directory -Force $certDir | Out-Null
 if (-not $PfxPath -and $env:WINDOWS_PFX_B64) {
+    if ([string]::IsNullOrEmpty($env:WINDOWS_PFX_PASSWORD)) {
+        throw "WINDOWS_PFX_B64 is set but WINDOWS_PFX_PASSWORD is empty."
+    }
     $PfxPath = Join-Path $certDir "signing.pfx"
     [IO.File]::WriteAllBytes($PfxPath, [Convert]::FromBase64String($env:WINDOWS_PFX_B64))
     $PfxPassword = $env:WINDOWS_PFX_PASSWORD

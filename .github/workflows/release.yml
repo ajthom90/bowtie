@@ -174,9 +174,26 @@ jobs:
           cache: gradle
           cache-dependency-path: android/**/gradle-wrapper.properties
 
-      - name: Decode keystore
+      # Never ship a debug-signed APK: existing installs can't update over it.
+      - name: Check signing secrets
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > /tmp/bowtie.jks
+          missing=0
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Secret $name is empty or unset"; missing=1; fi
+          done
+          exit "$missing"
+
+      - name: Decode keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/bowtie.jks
+          test -s /tmp/bowtie.jks || { echo "::error::Decoded keystore is empty"; exit 1; }
 
       # A6: same job builds both APKs; keystore env unchanged.
       - name: Assemble release APKs
@@ -195,6 +212,19 @@ jobs:
           # Version-less copies: releases/latest/download/<name> always works.
           cp app/build/outputs/apk/release/app-release.apk bowtie-android.apk
           cp tv/build/outputs/apk/release/tv-release.apk bowtie-tv.apk
+
+      # Belt and braces: refuse to upload anything signed with a debug key.
+      - name: Verify APK signatures
+        working-directory: android
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          for apk in bowtie-android.apk bowtie-tv.apk; do
+            certs="$("$apksigner" verify --print-certs "$apk")"
+            echo "$apk:"; echo "$certs" | grep -E 'DN|SHA-256'
+            if echo "$certs" | grep -q 'CN=Android Debug'; then
+              echo "::error::$apk is signed with the Android debug key"; exit 1
+            fi
+          done
 
       - name: Upload APKs to release
         env:
@@ -260,6 +290,8 @@ jobs:
   # upload waits for the Release to exist (needs goreleaser).
   windows-build:
     uses: ./.github/workflows/windows.yml
+    with:
+      require-store: true
     secrets: inherit
 
   windows:
@@ -276,5 +308,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ls -l windows-dist
-          # Store uploads remain workflow artifacts for manual Partner Center submission.
-          gh release upload "$GITHUB_REF_NAME" windows-dist/*.msixbundle windows-dist/*.cer windows-dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          # Windows ships through the Microsoft Store, which signs the packages:
+          # the unsigned .msixupload is a workflow artifact (bowtie-windows-store)
+          # for Partner Center. The per-build self-signed .msixbundle and .cer
+          # are not published, so nobody is asked to trust a one-off certificate.
+          gh release upload "$GITHUB_REF_NAME" windows-dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"

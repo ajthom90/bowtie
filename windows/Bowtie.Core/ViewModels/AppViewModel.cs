@@ -106,7 +106,10 @@ public sealed class AppViewModel : ObservableObject
         return null;
     }
 
-    /// <summary>Checking → Ready with the saved token, or Login when it's refused.</summary>
+    /// <summary>
+    /// Checking → Ready with the saved token, or Login when the server refuses
+    /// it. Any other failure keeps the token and sets <see cref="StartupError"/>.
+    /// </summary>
     public async Task StartAsync(CancellationToken ct = default)
     {
         if (Phase != AppPhase.Checking || Client == null) return;
@@ -119,13 +122,15 @@ public sealed class AppViewModel : ObservableObject
             User = user;
             Phase = AppPhase.Ready;
         }
-        catch (NetworkException)
+        catch (UnauthorizedException)
         {
-            StartupError = $"Couldn't reach {ServerDisplay}. Check that the server is running.";
+            // The server refused the saved sign-in (it's cleared): sign in again.
+            Phase = AppPhase.Login;
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            Phase = AppPhase.Login;
+            // No answer, a 5xx or a proxy's page: the token is kept; offer a retry.
+            StartupError = $"Couldn't reach {ServerDisplay}. Check that the server is running.";
         }
         finally
         {
