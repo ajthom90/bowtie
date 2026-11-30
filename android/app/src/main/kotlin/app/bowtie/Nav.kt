@@ -42,6 +42,7 @@ import app.bowtie.ui.RecordingPlayerScreen
 import app.bowtie.ui.RecordingsScreen
 import app.bowtie.ui.SearchScreen
 import app.bowtie.ui.SettingsScreen
+import app.bowtie.ui.UnreachableScreen
 import okhttp3.HttpUrl
 
 /** In-app routes once [AppViewModel.Phase.Ready]. */
@@ -84,6 +85,9 @@ fun BowtieRoot(
             ) {
                 CircularProgressIndicator(color = BowtieColors.amber)
             }
+        }
+        is AppViewModel.Phase.Unreachable -> {
+            UnreachableScreen(appViewModel = appViewModel, modifier = modifier)
         }
         is AppViewModel.Phase.Login -> {
             LoginScreen(appViewModel = appViewModel, modifier = modifier)
