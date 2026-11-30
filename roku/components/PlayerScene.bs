@@ -660,6 +660,12 @@ sub onVideoState()
         refreshLiveLabel()
     else if st = "paused"
         refreshLiveLabel()
+    else if st = "finished"
+        ' A live stream has no end: "finished" means the playlist stopped
+        ' (tuner lost, stopped by an admin, ENDLIST). Treat it like a
+        ' mid-play failure: re-bind the same session up to 3 times, then
+        ' "The stream stopped. Try again." instead of a frozen picture.
+        handleStreamFinished()
     end if
     ' "buffering" before the first frame keeps the spinner (and the
     ' slow-start note) up; mid-play the Video node shows its own.
@@ -727,6 +733,15 @@ sub handleVideoError()
         return
     end if
 
+    startBoundedRetry()
+end sub
+
+sub handleStreamFinished()
+    print "[player] live stream finished; retrying the same session"
+    if m.activeViewerId = invalid or m.activeViewerId = ""
+        showFailed(bowtie.client.streamStoppedText(), "")
+        return
+    end if
     startBoundedRetry()
 end sub
 

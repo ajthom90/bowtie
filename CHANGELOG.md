@@ -106,6 +106,11 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Roku: a live stream that ends no longer freezes the picture.** When the
+  server stops a stream (tuner lost, stopped by an admin), the player
+  reconnects up to three times and then says **The stream stopped. Try
+  again.** with a Try again button.
+
 - **Live TV: no more frozen picture after a bad timestamp or a short
   dropout.** A single corrupt timestamp in a weak broadcast used to freeze
   the picture for as long as the timestamp was off (up to several seconds)
