@@ -218,6 +218,21 @@ export interface PlayRecordingResponse {
   durationSec: number
 }
 
+/** POST /recordings/{id}/download: call again until `state` is `ready`. */
+export type RecordingDownload =
+  | { state: 'preparing'; quality: string; progress: number }
+  | {
+      state: 'ready'
+      quality: string
+      /** GET this (token-signed, 12 h) for the MP4. */
+      url: string
+      sizeBytes: number
+      fileName: string
+      durationSec: number
+      positionSec: number
+    }
+  | { state: 'failed'; quality: string; error: string }
+
 export interface GuideChannel {
   channelId: number
   guideNumber: string
@@ -731,6 +746,13 @@ export class ApiClient {
 
   async playRecording(id: number): Promise<PlayRecordingResponse> {
     return this.request<PlayRecordingResponse>('POST', `/api/v1/recordings/${id}/play`)
+  }
+
+  /** Prepares (or reports on) a ready recording's MP4 for offline viewing. */
+  async prepareRecordingDownload(id: number): Promise<RecordingDownload> {
+    return this.request<RecordingDownload>('POST', `/api/v1/recordings/${id}/download`, {
+      quality: 'original',
+    })
   }
 
   async setRecordingPosition(id: number, positionSec: number): Promise<void> {

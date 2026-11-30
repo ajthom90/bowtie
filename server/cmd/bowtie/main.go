@@ -198,6 +198,7 @@ func run(ctx context.Context, cfg config.Config) (addr string, shutdown func(), 
 		MinFreeBytes: int64(cfg.DVRMinFreeGB) << 30,
 		Padding:      settingsProv.DVRPadding,
 		Notifier:     notifier,
+		Remuxer:      dvr.FFmpegRemuxer{FFmpegPath: cfg.FFmpegPath},
 	})
 	go dvrSvc.Run(rootCtx)
 
