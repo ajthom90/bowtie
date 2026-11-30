@@ -26,6 +26,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   when it's reachable again. Downloads also open from the Connect and Sign in
   screens and from "Can't reach your server", so they play away from home. Signing out or
   changing server removes them.
+- **iPhone and iPad: download recordings and watch them offline.** Swipe a
+  recording (or long-press it) and choose **Download**; the download runs in
+  the background, even with Bowtie closed, and waits for Wi-Fi unless you turn
+  on **Download over mobile data** in Settings. **Downloads** in Recordings
+  lists them with progress; they play from the file with Skip ad, and your
+  position goes to the server when it's reachable again. Downloads also open
+  from the Connect and Sign in screens. Signing out removes them, and they
+  aren't included in iCloud backups.
 
 ### Security
 

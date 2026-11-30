@@ -3,6 +3,7 @@ import BowtieKit
 
 @main
 struct BowtieApp: App {
+    @UIApplicationDelegateAdaptor(BowtieAppDelegate.self) private var appDelegate
     @State private var appModel = AppModel(store: KeychainSessionStore())
 
     var body: some Scene {
@@ -13,21 +14,48 @@ struct BowtieApp: App {
     }
 }
 
+/// Hands background download events back to `DownloadsManager`, so a
+/// download that finished while the app was suspended is saved.
+@MainActor
+final class BowtieAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        DownloadsManager.shared.attach()
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        DownloadsManager.shared.backgroundCompletion = completionHandler
+        DownloadsManager.shared.attach()
+    }
+}
+
 // MARK: - Root
 
 /// Routes on `AppModel.phase`. Owns `PlayerModel` so leaving `.ready`
 /// (sign-out / change-server) can stop a live session even as the list tears down.
+@MainActor
 struct RootView: View {
     @Bindable var appModel: AppModel
     @State private var playerModel: PlayerModel?
+    @State private var downloads = DownloadsManager.shared
+    @State private var showDownloads = false
 
     var body: some View {
         Group {
             switch appModel.phase {
             case .connect:
                 ConnectView(appModel: appModel)
+                    .overlay(alignment: .topTrailing) { offlineDownloadsButton }
             case .login:
                 LoginView(appModel: appModel)
+                    .overlay(alignment: .topTrailing) { offlineDownloadsButton }
             case .checking:
                 CheckingView()
             case .ready:
@@ -50,6 +78,9 @@ struct RootView: View {
             }
         }
         // SharePlay: sessions arrive for the app's lifetime.
+        .task {
+            await downloads.refresh()
+        }
         .task {
             #if SHAREPLAY
             await appModel.observeGroupSessions()
@@ -76,6 +107,33 @@ struct RootView: View {
                 playerModel = nil
                 if let model {
                     Task { await model.stop() }
+                }
+            }
+        }
+    }
+
+    /// Downloads play without the server, so they stay reachable when it
+    /// can't be reached (or before signing in again).
+    @ViewBuilder
+    private var offlineDownloadsButton: some View {
+        if !downloads.items.isEmpty {
+            Button {
+                showDownloads = true
+            } label: {
+                Label("Downloads", systemImage: "arrow.down.circle")
+                    .font(Theme.label(15))
+                    .foregroundStyle(Theme.amber)
+                    .padding(12)
+            }
+            .accessibilityHint("Watch recordings saved on this device")
+            .sheet(isPresented: $showDownloads) {
+                NavigationStack {
+                    DownloadsView(client: nil)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { showDownloads = false }
+                            }
+                        }
                 }
             }
         }

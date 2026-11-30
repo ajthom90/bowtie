@@ -3,6 +3,7 @@ import AVFoundation
 import BowtieKit
 
 /// DVR recordings: Upcoming / Recorded / Missed, with manage actions and VOD playback.
+@MainActor
 struct RecordingsView: View {
     let client: BowtieClient
     /// Live player: stopped before a recording plays (it may still be in PiP).
@@ -15,6 +16,8 @@ struct RecordingsView: View {
     @State private var confirmDelete: Recording?
     @State private var editingRule: RecordingRule?
     @State private var confirmStopRule: RecordingRule?
+    @State private var downloads = DownloadsManager.shared
+    @State private var showDownloads = false
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -57,6 +60,21 @@ struct RecordingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showDownloads = true
+                } label: {
+                    Label("Downloads", systemImage: "arrow.down.circle")
+                }
+                .tint(Theme.amber)
+            }
+        }
+        .navigationDestination(isPresented: $showDownloads) {
+            DownloadsView(client: client)
+        }
+        .bowtieToast(downloads.message) { downloads.message = nil }
+        .task { await downloads.refresh() }
         .task {
             if model == nil {
                 model = RecordingsModel(client: client)
@@ -338,6 +356,14 @@ struct RecordingsView: View {
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if let title = downloadTitle(recording), title == Self.downloadAction {
+                Button {
+                    startDownload(recording)
+                } label: {
+                    Label(title, systemImage: "arrow.down.circle")
+                }
+                .tint(Theme.signal)
+            }
             if recording.canProtect {
                 Button {
                     Task { await model.setProtected(recording, !recording.protected) }
@@ -354,6 +380,14 @@ struct RecordingsView: View {
                 } label: {
                     Label("Play", systemImage: "play.fill")
                 }
+            }
+            if let title = downloadTitle(recording) {
+                Button {
+                    startDownload(recording)
+                } label: {
+                    Label(title, systemImage: "arrow.down.circle")
+                }
+                .disabled(title != Self.downloadAction)
             }
             if recording.canStop {
                 Button {
@@ -380,6 +414,27 @@ struct RecordingsView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Downloads
+
+    private static let downloadAction = "Download"
+
+    /// "Download", "Preparing 42%", "Downloading" or "Downloaded"; nil when it can't be downloaded.
+    private func downloadTitle(_ recording: Recording) -> String? {
+        if let progress = downloads.preparing[recording.id] {
+            return DownloadLogic.preparingLabel(progress)
+        }
+        if let d = downloads.item(for: recording, server: client.serverURL) {
+            if d.complete { return "Downloaded" }
+            if !DownloadLogic.canRetry(d, downloads.transfers[d.key]) { return "Downloading" }
+        }
+        return DownloadLogic.canDownload(recording) ? Self.downloadAction : nil
+    }
+
+    private func startDownload(_ recording: Recording) {
+        let client = client
+        Task { await downloads.download(recording, client: client) }
     }
 
     // MARK: - Actions

@@ -35,6 +35,10 @@ private struct ProtectRecordingBody: Encodable {
     let protected: Bool
 }
 
+private struct DownloadBody: Encodable {
+    let quality: String
+}
+
 private struct RecordingPositionBody: Encodable {
     let positionSec: Int
 }
@@ -448,6 +452,18 @@ public actor BowtieClient {
             path: "/api/v1/recordings/\(id)/play",
             method: "POST",
             body: nil as EmptyBody?,
+            authorize: true,
+            retryOn401: true
+        )
+    }
+
+    /// Prepare (or report on) a ready recording's MP4 for offline viewing;
+    /// call again until `state` is `ready`.
+    public func prepareRecordingDownload(id: Int64) async throws -> RecordingDownload {
+        try await send(
+            path: "/api/v1/recordings/\(id)/download",
+            method: "POST",
+            body: DownloadBody(quality: "original"),
             authorize: true,
             retryOn401: true
         )

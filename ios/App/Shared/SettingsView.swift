@@ -102,6 +102,17 @@ struct SettingsView: View {
                     RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous)
                         .stroke(Theme.line, lineWidth: 1)
                 )
+
+            #if os(iOS)
+            DownloadOverMobileDataToggle()
+                .padding(Theme.fieldPadding)
+                .background(Theme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous)
+                        .stroke(Theme.line, lineWidth: 1)
+                )
+            #endif
         }
         .bowtieFocusSection()
     }
@@ -271,9 +282,35 @@ struct SettingsView: View {
         guard !isSigningOut else { return }
         isSigningOut = true
         defer { isSigningOut = false }
+        #if os(iOS)
+        // A shared device shouldn't keep the previous person's recordings.
+        await DownloadsManager.shared.deleteAll()
+        #endif
         await appModel.signOut()
     }
 }
+
+#if os(iOS)
+/// Downloads wait for Wi-Fi unless this is on. Applies to downloads started after the change.
+private struct DownloadOverMobileDataToggle: View {
+    @AppStorage(DownloadsManager.allowMobileDataKey) private var isOn = false
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Download over mobile data")
+                    .font(Theme.label())
+                    .foregroundStyle(Theme.text)
+                Text("Off: recordings you download wait for Wi-Fi. Downloads are removed when you sign out.")
+                    .font(Theme.body(13))
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+        .tint(Theme.amber)
+        .accessibilityIdentifier("bowtie.settings.downloadMobileData")
+    }
+}
+#endif
 
 #Preview {
     NavigationStack {

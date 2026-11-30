@@ -19,7 +19,8 @@ final class RecordingPlayerController {
     /// Briefly true after an automatic skip: show "Skipped ad".
     private(set) var showsSkippedToast = false
 
-    private let model: RecordingsModel
+    /// Where a position goes: the server (via RecordingsModel), or a download's local copy.
+    @ObservationIgnored private let savePosition: @MainActor (Int64, Double) -> Void
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var skipper: CommercialSkipper
     @ObservationIgnored private var timeObserver: Any?
@@ -35,9 +36,19 @@ final class RecordingPlayerController {
     static let commercialCheckInterval = CMTime(value: 1, timescale: 2)
     static let skippedToastDuration: Duration = .milliseconds(1500)
 
-    init(playback: RecordingsModel.Playback, model: RecordingsModel, defaults: UserDefaults = .standard) {
+    convenience init(playback: RecordingsModel.Playback, model: RecordingsModel, defaults: UserDefaults = .standard) {
+        self.init(playback: playback, defaults: defaults) { id, seconds in
+            model.queueSavePosition(recordingId: id, seconds: seconds)
+        }
+    }
+
+    init(
+        playback: RecordingsModel.Playback,
+        defaults: UserDefaults = .standard,
+        savePosition: @escaping @MainActor (Int64, Double) -> Void
+    ) {
         self.playback = playback
-        self.model = model
+        self.savePosition = savePosition
         self.defaults = defaults
         skipper = CommercialSkipper(playback.recording.commercials)
     }
@@ -91,7 +102,7 @@ final class RecordingPlayerController {
         guard hasStarted, let player else { return }
         // Counted synchronously, so a screen already waiting on
         // `waitForSaves` (the player just closed) reloads after it lands.
-        model.queueSavePosition(recordingId: playback.recording.id, seconds: player.currentTime().seconds)
+        savePosition(playback.recording.id, player.currentTime().seconds)
     }
 
     /// Stops playback and saves the final position.
