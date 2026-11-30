@@ -184,7 +184,7 @@ func run(ctx context.Context, cfg config.Config) (addr string, shutdown func(), 
 	}
 	dvrSvc := dvr.New(dvr.Deps{
 		Store:  st,
-		Source: dvr.IngestSource{Ingest: ingest, StreamURL: tuners.StreamURL},
+		Source: dvr.IngestSource{Ingest: ingest, StreamURL: tuners.StreamURL, Reclaim: streamMgr.ReclaimIdleTuners},
 		Converter: dvr.FFmpegConverter{FFmpegPath: cfg.FFmpegPath, Decide: func() (transcode.Decision, error) {
 			encoder := cfg.Encoder
 			if t, err := settingsProv.Transcode(); err == nil {
