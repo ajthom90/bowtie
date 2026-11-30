@@ -1,0 +1,40 @@
+<Page
+    x:Class="BowtieXbox.Pages.GuidePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Grid guide: channels down, two hours across. The rows are built in
+         code (GuidePage.xaml.cs) from Bowtie.Core's GuideGrid. -->
+    <Grid Margin="{StaticResource SafeMargin}" XYFocusKeyboardNavigation="Enabled" PreviewKeyDown="OnGridKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Guide" Style="{StaticResource TitleText}" Margin="0,0,0,8" />
+
+        <TextBlock Grid.Row="1" x:Name="HintLabel" Style="{StaticResource BodyText}" FontSize="18"
+                   Foreground="{StaticResource BowtieMuted}" Margin="0,0,0,8"
+                   AutomationProperties.LiveSetting="Polite"
+                   Text="A to watch or record · B back to channels" />
+
+        <!-- Time bar: half-hour labels, placed in code. -->
+        <Canvas Grid.Row="2" x:Name="TimeBar" Height="36" />
+
+        <Grid Grid.Row="3" x:Name="ListArea" SizeChanged="OnListAreaSizeChanged">
+            <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled"
+                          Visibility="Collapsed">
+                <StackPanel x:Name="RowsPanel" Spacing="6" Padding="0,4" />
+            </ScrollViewer>
+
+            <StackPanel x:Name="StatusPanel" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="16">
+                <ProgressRing x:Name="Spinner" Width="64" Height="64" IsActive="True" />
+                <TextBlock x:Name="StatusText" Style="{StaticResource BodyText}" TextAlignment="Center"
+                           Text="Loading the guide…" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="RetryButton" Content="Try again" Style="{StaticResource TvButton}"
+                        HorizontalAlignment="Center" Click="OnRetry" Visibility="Collapsed" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

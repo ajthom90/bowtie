@@ -41,7 +41,8 @@ test('live: the Right-key Options dialog ends with Sleep timer, which opens its 
 
 test('live: End of this program comes from the guide Home already has', () => {
     assert.match(body(home, 'sub selectChannelAt('), /guide: m\.guideById/);
-    assert.match(body(app, 'sub onSelectedChannel('), /m\.playerScene\.guide = guide/);
+    assert.match(body(app, 'sub onSelectedChannel('), /playChannel\(ch\)/);
+    assert.match(body(app, 'sub playChannel('), /m\.playerScene\.guide = guide/);
     assert.match(playerXml, /<field id="guide" type="assocarray" \/>/);
     const end = body(player, 'function currentProgramEndSec(');
     assert.match(end, /bowtie\.guide\.nowNext\(programs, isoNow\(\)\)\.now/);

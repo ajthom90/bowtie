@@ -232,7 +232,41 @@ func (im *IngestManager) Attach(ctx context.Context, channelID int64, url string
 	}
 	im.mu.Unlock()
 
-	return ch.attach(ctx, url)
+	sub, err := ch.attach(ctx, url)
+	if errors.Is(err, errIngestReleased) {
+		// ReleaseIdle dropped this channel between the lookup and attach:
+		// start over on a fresh channelIngest.
+		return im.Attach(ctx, channelID, url)
+	}
+	return sub, err
+}
+
+// errIngestReleased: attach reached a channelIngest that ReleaseIdle already
+// closed and dropped from the map. Attach retries with a new one.
+var errIngestReleased = errors.New("ingest released")
+
+// ReleaseIdle closes, at once, every device stream that has no subscribers
+// (a channel in its post-last-Close tail), so its tuner is free for another
+// channel. Channels that are dialing are skipped. It returns how many device
+// streams it closed.
+func (im *IngestManager) ReleaseIdle() int {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	n := 0
+	for id, ch := range im.channels {
+		// attach holds c.mu for the whole dial; a dialing channel isn't idle.
+		if !ch.mu.TryLock() {
+			continue
+		}
+		if ch.running && len(ch.subs) == 0 {
+			ch.teardownLocked()
+			ch.released = true
+			delete(im.channels, id)
+			n++
+		}
+		ch.mu.Unlock()
+	}
+	return n
 }
 
 // ActiveChannels returns channel IDs with an open device connection (including
@@ -464,6 +498,10 @@ type channelIngest struct {
 	// tail: after last Close, keep device open this long
 	tailCancel chan struct{}
 
+	// released: ReleaseIdle closed this channel and removed it from the map;
+	// attach must not dial on it again.
+	released bool
+
 	// pump control
 	stopPump chan struct{}
 	pumpDone chan struct{}
@@ -488,6 +526,10 @@ func (c *channelIngest) isActive() bool {
 func (c *channelIngest) attach(ctx context.Context, url string) (*IngestSub, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	if c.released {
+		return nil, errIngestReleased
+	}
 
 	// Cancel any pending tail — re-Attach reuses the open device stream.
 	c.cancelTailLocked()

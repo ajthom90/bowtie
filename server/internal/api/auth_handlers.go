@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/ajthom90/bowtie/server/internal/auth"
@@ -56,7 +59,18 @@ func (s *Server) issueTokens(w http.ResponseWriter, u store.User, now time.Time)
 	})
 }
 
+// loginHashWait bounds how long a login waits for a free password-hashing
+// slot before the server answers 503.
+const loginHashWait = 10 * time.Second
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	clientKey := loginClientKey(clientIP(r))
+	if wait := s.logins.blockedFor(clientKey, loginMaxPerClient, now); wait > 0 {
+		writeTooManyLogins(w, wait)
+		return
+	}
+
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -69,22 +83,53 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "username and password required")
 		return
 	}
+	userKey := loginUserKey(req.Username)
+	if wait := s.logins.blockedFor(userKey, loginMaxPerUser, now); wait > 0 {
+		writeTooManyLogins(w, wait)
+		return
+	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), loginHashWait)
+	defer cancel()
 	u, err := s.deps.Store.UserByUsername(req.Username)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			// Same Argon2 work as a real check, so timing doesn't reveal
+			// which usernames exist.
+			if err := auth.BurnPasswordCheck(ctx, req.Password); errors.Is(err, auth.ErrBusy) {
+				writeLoginBusy(w)
+				return
+			}
+			s.logins.fail(time.Now(), clientKey, userKey)
 			writeError(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
-	ok, err := auth.VerifyPassword(req.Password, u.PasswordHash)
+	ok, err := auth.VerifyPasswordContext(ctx, req.Password, u.PasswordHash)
+	if errors.Is(err, auth.ErrBusy) {
+		writeLoginBusy(w)
+		return
+	}
 	if err != nil || !ok {
+		s.logins.fail(time.Now(), clientKey, userKey)
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	s.logins.reset(userKey)
 	s.issueTokens(w, u, time.Now().UTC())
+}
+
+func writeTooManyLogins(w http.ResponseWriter, wait time.Duration) {
+	secs := int(math.Ceil(wait.Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeError(w, http.StatusTooManyRequests, "too many failed sign-in attempts; try again later")
+}
+
+func writeLoginBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "server is busy; try again shortly")
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -168,6 +213,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.CurrentPassword == "" || req.NewPassword == "" {
 		writeError(w, http.StatusBadRequest, "currentPassword and newPassword required")
+		return
+	}
+	if err := auth.ValidateNewPassword(req.NewPassword); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 

@@ -3,7 +3,7 @@
 ' Refresh present → Checking (enqueue doRefresh; NEVER straight to Home).
 ' Refresh ok → Home. Server refused the token (401) → Login (server kept).
 ' No answer / 5xx → Offline (token kept): Try again, or Change server.
-' Home → Settings / Recordings / Player; Settings change-server → Connect; sign-out → Login.
+' Home → Settings / Recordings / Guide / Player; Guide → Player → Guide; Settings change-server → Connect; sign-out → Login.
 ' Home's Continue watching → Recordings, playing that recording → Home.
 ' A3: phase changes never orphan a live viewer (PlayerScene teardown on hide).
 ' Pairing (set up from a phone): each arrival at Connect starts a fresh
@@ -22,6 +22,10 @@ sub init()
     m.homeScene = m.top.findNode("homeScene")
     m.settingsScene = m.top.findNode("settingsScene")
     m.recordingsScene = m.top.findNode("recordingsScene")
+    m.guideScene = m.top.findNode("guideScene")
+    ' Where the player goes back to: "home", or "guide" when the grid
+    ' guide started it.
+    m.playerReturn = "home"
     m.playerScene = m.top.findNode("playerScene")
     m.checkingSpinner = m.top.findNode("checkingSpinner")
     m.offlineGroup = m.top.findNode("offlineGroup")
@@ -48,6 +52,7 @@ sub init()
     m.homeScene.apiTask = m.apiTask
     m.settingsScene.apiTask = m.apiTask
     m.recordingsScene.apiTask = m.apiTask
+    m.guideScene.apiTask = m.apiTask
     m.playerScene.apiTask = m.apiTask
 
     m.connectScene.observeField("connected", "onConnected")
@@ -56,6 +61,9 @@ sub init()
     m.homeScene.observeField("openSettings", "onOpenSettings")
     m.homeScene.observeField("selectedChannel", "onSelectedChannel")
     m.homeScene.observeField("openRecordings", "onOpenRecordings")
+    m.homeScene.observeField("openGuide", "onOpenGuide")
+    m.guideScene.observeField("closed", "onGuideClosed")
+    m.guideScene.observeField("selectedChannel", "onGuideSelectedChannel")
     m.homeScene.observeField("resumeRecording", "onResumeRecording")
     m.recordingsScene.observeField("closed", "onRecordingsClosed")
     m.settingsScene.observeField("closed", "onSettingsClosed")
@@ -205,6 +213,19 @@ end sub
 sub onSelectedChannel()
     ch = m.homeScene.selectedChannel
     if ch = invalid then return
+    m.playerReturn = "home"
+    playChannel(ch)
+end sub
+
+' Watch now in the grid guide: play it, and come back to the guide.
+sub onGuideSelectedChannel()
+    ch = m.guideScene.selectedChannel
+    if ch = invalid then return
+    m.playerReturn = "guide"
+    playChannel(ch)
+end sub
+
+sub playChannel(ch as object)
     name = ""
     gn = ""
     cid = 0
@@ -224,6 +245,16 @@ sub onSelectedChannel()
     m.playerScene.channels = channels
     m.playerScene.guide = guide
     setPhase("player")
+end sub
+
+sub onOpenGuide()
+    if m.homeScene.openGuide <> true then return
+    setPhase("guide")
+end sub
+
+sub onGuideClosed()
+    if m.guideScene.closed <> true then return
+    setPhase("home")
 end sub
 
 sub onOpenRecordings()
@@ -258,7 +289,13 @@ end sub
 
 sub onPlayerClosed()
     if m.playerScene.closed <> true then return
-    setPhase("home")
+    back = m.playerReturn
+    m.playerReturn = "home"
+    if back = "guide"
+        setPhase("guide")
+    else
+        setPhase("home")
+    end if
 end sub
 
 sub onPlayerChannelsStale()
@@ -306,6 +343,7 @@ sub setPhase(phase as string)
     m.settingsScene.visible = false
     ' Hiding Recordings saves any playback position (its onVisible teardown).
     m.recordingsScene.visible = false
+    m.guideScene.visible = false
     ' Hide player when leaving so its onVisible teardown DELETEs (A3).
     if phase <> "player"
         m.playerScene.visible = false
@@ -342,6 +380,9 @@ sub setPhase(phase as string)
     else if phase = "recordings"
         m.recordingsScene.visible = true
         m.recordingsScene.setFocus(true)
+    else if phase = "guide"
+        m.guideScene.visible = true
+        m.guideScene.setFocus(true)
     else if phase = "player"
         m.playerScene.visible = true
         m.playerScene.setFocus(true)
