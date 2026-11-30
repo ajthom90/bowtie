@@ -44,6 +44,18 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+
+            <!-- "Still watching?" (IdleWatch): 4 h without a button press (15 min paused). -->
+            <Border x:Name="IdlePanel" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                    Background="#E0101418" CornerRadius="8" Padding="32,20" Visibility="Collapsed">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Still watching?" Style="{StaticResource TitleText}" FontSize="28" TextAlignment="Center" />
+                    <TextBlock x:Name="IdleText" Style="{StaticResource BodyText}" TextAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <Button x:Name="KeepWatchingButton" Content="Keep watching" Style="{StaticResource TvButton}"
+                            HorizontalAlignment="Center" Click="OnKeepWatching" />
+                </StackPanel>
+            </Border>
         </Grid>
     </Grid>
 </Page>

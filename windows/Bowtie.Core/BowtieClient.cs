@@ -244,6 +244,8 @@ public sealed class BowtieClient
                 Content = new ByteArrayContent(Array.Empty<byte>()),
             };
             using var response = await SendHttpAsync(request, ct).ConfigureAwait(false);
+            // 404: the server no longer knows this viewer (reaped, or restarted).
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return HeartbeatResult.Gone;
             if (!response.IsSuccessStatusCode) return HeartbeatResult.NoAnswer;
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             return new HeartbeatResult(true, TryDeserialize<HeartbeatBody>(body)?.Signal);
@@ -553,7 +555,9 @@ public sealed class BowtieClient
 }
 
 /// <summary>One heartbeat: whether the server answered, and its reception reading (null = unknown).</summary>
-public sealed record HeartbeatResult(bool Answered, ReceptionSignal? Signal)
+public sealed record HeartbeatResult(bool Answered, ReceptionSignal? Signal, bool ViewerGone = false)
 {
     public static HeartbeatResult NoAnswer { get; } = new(false, null);
+    /// <summary>404: the server no longer knows the viewer; open a new one.</summary>
+    public static HeartbeatResult Gone { get; } = new(false, null, ViewerGone: true);
 }

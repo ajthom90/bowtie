@@ -80,6 +80,9 @@ public sealed partial class PlayerPage : Page
         _sleep.PropertyChanged += (_, _) => RenderSleep();
 
         PreviewKeyDown += OnPreviewKeyDown;
+        // "Still watching?": any key, click or pointer move counts as someone there.
+        AddHandler(PointerMovedEvent, new PointerEventHandler((_, _) => _live?.NoteActivity()), true);
+        AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => _live?.NoteActivity()), true);
     }
 
     // ── Lifecycle ───────────────────────────────────────────────────────────
@@ -171,8 +174,28 @@ public sealed partial class PlayerPage : Page
 
     // ── Live session state ──────────────────────────────────────────────────
 
-    private void OnLiveChanged(object? sender, PropertyChangedEventArgs e) =>
-        DispatcherQueue.TryEnqueue(Render);
+    private void OnLiveChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // The "Still watching?" countdown changes every tick: redraw just that.
+        if (e.PropertyName == nameof(PlayerViewModel.IdlePrompt)) DispatcherQueue.TryEnqueue(RenderIdle);
+        else DispatcherQueue.TryEnqueue(Render);
+    }
+
+    private void RenderIdle()
+    {
+        if (_leaving) return;
+        if (_live?.IdlePrompt is { } left)
+        {
+            IdleBar.Message = IdleWatch.PromptText(left);
+            IdleBar.IsOpen = true;
+        }
+        else
+        {
+            IdleBar.IsOpen = false;
+        }
+    }
+
+    private void OnIdleKeepWatchingClick(object sender, RoutedEventArgs e) => _live?.KeepWatching();
 
     private void Render()
     {
@@ -207,7 +230,10 @@ public sealed partial class PlayerPage : Page
                 break;
             case PlayerState.Failed failed:
                 StopMedia();
-                ShowOverlay(busy: false, title: "Can't play this channel", body: failed.Message, retry: true);
+                ShowOverlay(busy: false,
+                    title: failed.IdleStop ? IdleWatch.StoppedTitle : "Can't play this channel",
+                    body: failed.Message, retry: true);
+                RetryButton.Content = failed.IdleStop ? IdleWatch.ResumeLabel : "Try again";
                 break;
             case PlayerState.TunersBusy busy:
                 StopMedia();
@@ -379,6 +405,7 @@ public sealed partial class PlayerPage : Page
     private void OnPlaybackStateChanged(MediaPlaybackState state)
     {
         if (_leaving || !_opened || _live == null) return;
+        _live.OnPausedChanged(state == MediaPlaybackState.Paused);
         if (state == MediaPlaybackState.Buffering) _live.OnPlaybackStalled();
         else if (state == MediaPlaybackState.Playing) _live.OnPlaybackRecovered();
     }
@@ -498,6 +525,7 @@ public sealed partial class PlayerPage : Page
     private void OnTick()
     {
         if (_leaving) return;
+        _live?.TickIdle();
         var session = _player.PlaybackSession;
         var position = session.Position.TotalSeconds;
 
@@ -714,6 +742,7 @@ public sealed partial class PlayerPage : Page
 
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        _live?.NoteActivity();
         switch (e.Key)
         {
             case Windows.System.VirtualKey.Escape when App.MainWindow.IsFullScreen:

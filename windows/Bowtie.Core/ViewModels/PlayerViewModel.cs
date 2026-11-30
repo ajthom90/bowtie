@@ -10,7 +10,11 @@ public abstract record PlayerState
     public sealed record Playing(CreatedSession Session) : PlayerState;
     /// <summary>Buffering while the session stays alive.</summary>
     public sealed record Stalled : PlayerState;
-    public sealed record Failed(string Message) : PlayerState;
+    /// <summary>
+    /// The session is let go (no tuner held). <paramref name="IdleStop"/>: stopped
+    /// because "Still watching?" went unanswered (show <see cref="IdleWatch"/> copy).
+    /// </summary>
+    public sealed record Failed(string Message, bool IdleStop = false) : PlayerState;
     public sealed record TunersBusy(IReadOnlyList<ActiveSessionSummary> Sessions, int OtherInUse) : PlayerState;
 }
 
@@ -26,6 +30,12 @@ public abstract record PlayerState
 /// <item>Heartbeat every 15 s while the session is open (Playing or Stalled), with the stream token;
 ///   each answer carries the tuner's reception (<see cref="Signal"/>, <see cref="WeakSignalMessage"/>,
 ///   <see cref="SignalStats"/>).</item>
+/// <item>Playback failures and a heartbeat 404 (viewer gone) open a new session by
+///   themselves (<see cref="RecoveryBudget"/>); only then is Failed shown. Failed and
+///   TunersBusy never hold a viewer: it is deleted and the heartbeat stops.</item>
+/// <item>"Still watching?" (<see cref="IdleWatch"/>): the page reports input
+///   (<see cref="NoteActivity"/>) and pauses (<see cref="OnPausedChanged"/>) and calls
+///   <see cref="TickIdle"/> about once a second.</item>
 /// <item><see cref="Stop"/> is for really leaving the player only.</item>
 /// </list>
 /// </summary>
@@ -62,6 +72,11 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
     private CreatedSession? _lastSession;
     private long _generation;
     private bool _authFailureRetried;
+    private readonly RecoveryBudget _recovery = new();
+    private bool _isReconnecting;
+    private DateTimeOffset _lastActivity;
+    private DateTimeOffset? _pausedSince;
+    private TimeSpan? _idlePrompt;
 
     public PlayerViewModel(
         BowtieClient client,
@@ -79,6 +94,7 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         _delay = delay ?? Task.Delay;
         _timeProvider = timeProvider ?? TimeProvider.System;
         AllowedProfiles = GuideLogic.AllowedProfiles(maxQuality);
+        _lastActivity = _timeProvider.GetUtcNow();
     }
 
     public PlayerState State
@@ -86,7 +102,11 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         get => _state;
         private set
         {
-            if (value is not PlayerState.Starting) ResetSlowStart();
+            if (value is not PlayerState.Starting)
+            {
+                ResetSlowStart();
+                IsReconnecting = false;
+            }
             if (SetProperty(ref _state, value))
             {
                 OnPropertyChanged(nameof(PlaylistUri));
@@ -104,7 +124,26 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         }
     }
 
-    public string StartingText => IsSlowStart ? SlowStartNote : "Starting…";
+    public string StartingText => IsReconnecting ? ReconnectingText : IsSlowStart ? SlowStartNote : "Starting…";
+
+    public const string ReconnectingText = "Reconnecting…";
+
+    /// <summary>An automatic restart (after a playback failure) is opening a new session.</summary>
+    public bool IsReconnecting
+    {
+        get => _isReconnecting;
+        private set
+        {
+            if (SetProperty(ref _isReconnecting, value)) OnPropertyChanged(nameof(StartingText));
+        }
+    }
+
+    /// <summary>"Still watching?" is up with this long left; null when not asking.</summary>
+    public TimeSpan? IdlePrompt
+    {
+        get => _idlePrompt;
+        private set => SetProperty(ref _idlePrompt, value);
+    }
     internal Task SlowStartTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>Reception from the latest heartbeat; null when unknown or no session is open.</summary>
@@ -186,6 +225,8 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
     {
         CurrentChannel = channel;
         _authFailureRetried = false;
+        _recovery.Reset();
+        IsReconnecting = false;
         ScheduleReplace();
     }
 
@@ -195,10 +236,12 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         SelectedProfile = profile;
         if (CurrentChannel == null) return;
         _authFailureRetried = false;
+        _recovery.Reset();
+        IsReconnecting = false;
         ScheduleReplace();
     }
 
-    /// <summary>Retry after a failure or tuners-busy.</summary>
+    /// <summary>Retry after a failure or tuners-busy (Resume after "Still watching?").</summary>
     public void Retry()
     {
         if (CurrentChannel is { } c) Play(c);
@@ -218,6 +261,8 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         CurrentChannel = null;
         _authFailureRetried = false;
         Signal = null;
+        IsReconnecting = false;
+        IdlePrompt = null;
 
         StopTask = viewerId != null ? _client.DeleteSessionAsync(viewerId) : Task.CompletedTask;
         State = new PlayerState.Idle();
@@ -229,7 +274,7 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         if (State is not (PlayerState.Playing or PlayerState.Stalled)) return;
         if (_authFailureRetried)
         {
-            State = new PlayerState.Failed(PlaybackAuthFailedMessage);
+            FailAndRelease(new PlayerState.Failed(PlaybackAuthFailedMessage));
             return;
         }
         _authFailureRetried = true;
@@ -246,8 +291,79 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         if (_lastSession is { } s && State is PlayerState.Stalled) State = new PlayerState.Playing(s);
     }
 
-    /// <summary>The player gave up; keep the session so Retry can start over.</summary>
-    public void OnPlaybackFailed(string message) => State = new PlayerState.Failed(message);
+    /// <summary>
+    /// The player gave up on this stream: open a new session by itself while the
+    /// <see cref="RecoveryBudget"/> allows, else show <paramref name="message"/>
+    /// and let the session go (Retry opens a new one).
+    /// </summary>
+    public void OnPlaybackFailed(string message)
+    {
+        if (State is not (PlayerState.Playing or PlayerState.Stalled or PlayerState.Starting)) return;
+        if (CurrentChannel != null && _recovery.AllowRestart(_timeProvider.GetUtcNow()))
+        {
+            IsReconnecting = true;
+            ScheduleReplace();
+            return;
+        }
+        FailAndRelease(new PlayerState.Failed(message));
+    }
+
+    /// <summary>Show <paramref name="failed"/> and let the viewer go, so an error screen never holds a tuner.</summary>
+    private void FailAndRelease(PlayerState failed)
+    {
+        _replaceCts?.Cancel();
+        _replaceCts = null;
+        _generation++;
+        StopHeartbeat();
+        var viewerId = _activeViewerId;
+        _activeViewerId = null;
+        _lastSession = null;
+        Signal = null;
+        IsReconnecting = false;
+        IdlePrompt = null;
+        if (viewerId != null) StopTask = _client.DeleteSessionAsync(viewerId);
+        State = failed;
+    }
+
+    // ── Still watching? ─────────────────────────────────────────────────────
+
+    /// <summary>Any key, click, pointer move or remote press while the player is shown.</summary>
+    public void NoteActivity()
+    {
+        // While the prompt is up only Keep watching answers it.
+        if (IdlePrompt != null) return;
+        _lastActivity = _timeProvider.GetUtcNow();
+    }
+
+    /// <summary>"Keep watching" on the prompt.</summary>
+    public void KeepWatching()
+    {
+        _lastActivity = _timeProvider.GetUtcNow();
+        IdlePrompt = null;
+    }
+
+    public void OnPausedChanged(bool paused)
+    {
+        if (paused) _pausedSince ??= _timeProvider.GetUtcNow();
+        else _pausedSince = null;
+    }
+
+    /// <summary>About once a second: show, count down or act on "Still watching?".</summary>
+    public void TickIdle()
+    {
+        if (!SessionOpen)
+        {
+            IdlePrompt = null;
+            return;
+        }
+        var left = IdleWatch.Remaining(_timeProvider.GetUtcNow(), _lastActivity, _pausedSince);
+        if (left is { } l && l <= TimeSpan.Zero)
+        {
+            FailAndRelease(new PlayerState.Failed(IdleWatch.StoppedMessage, IdleStop: true));
+            return;
+        }
+        IdlePrompt = left;
+    }
 
     public void ClearChannelsStale() => ChannelsStale = false;
 
@@ -355,6 +471,10 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         _activeViewerId = session.ViewerId;
         _lastSession = session;
         ChannelsStale = false;
+        IsReconnecting = false;
+        // A new session counts as activity (someone just started or resumed it).
+        _lastActivity = _timeProvider.GetUtcNow();
+        _pausedSince = null;
         State = new PlayerState.Playing(session);
         StartHeartbeat(session.ViewerId, session.PlaylistUrl);
     }
@@ -369,6 +489,7 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
                 else State = new PlayerState.Failed(DeviceCantPlayMessage);
                 break;
             case TunersBusyException busy:
+                IsReconnecting = false;
                 State = new PlayerState.TunersBusy(busy.Sessions, busy.OtherInUse);
                 break;
             case NotFoundException:
@@ -411,6 +532,14 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
                     var beat = await _client.BeatAsync(viewerId, token, ct);
                     // A late answer for a viewer that's gone must not show its reception.
                     if (ct.IsCancellationRequested || _activeViewerId != viewerId) return;
+                    if (beat.ViewerGone)
+                    {
+                        // Reaped or the server restarted: nothing to DELETE; open a new one.
+                        _activeViewerId = null;
+                        Interlocked.Increment(ref _heartbeatCount);
+                        OnPlaybackFailed(ErrorText.StreamStopped);
+                        return;
+                    }
                     // No answer (flaky network): keep the last reading so the note doesn't blink.
                     if (beat.Answered) Signal = beat.Signal;
                     Interlocked.Increment(ref _heartbeatCount);
