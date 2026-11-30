@@ -18,6 +18,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   software, NVENC or VAAPI (FFmpeg 6 or newer) encoder; Quick Sync and
   VideoToolbox servers don't show captions yet. With `BOWTIE_MULTITRACK=off`
   the server no longer announces them to players.
+- **Download recordings to watch offline (web, and the server side for the
+  apps).** Recordings has a **Download** button on every recording you can
+  play: the server prepares one MP4 (the recording's own video and stereo
+  audio, copied without re-encoding, so it takes seconds) and your browser
+  saves it. Downloads resume if they're interrupted. The phone and tablet
+  apps will use the same `POST /api/v1/recordings/{id}/download` endpoint.
+  Prepared copies are deleted after 3 days unused, and first when disk is
+  low. Design: `docs/superpowers/specs/2026-11-30-offline-downloads-design.md`.
 
 ### Security
 

@@ -171,7 +171,7 @@ Or download from the [Releases](https://github.com/ajthom90/bowtie/releases) pag
 
 ### From source
 
-Requirements: Go 1.22+, Node 22+, FFmpeg on `PATH`.
+Requirements: Go 1.27+, Node 22+, FFmpeg on `PATH`.
 
 ```bash
 make build          # builds web UI into the embed path, then the Go binary

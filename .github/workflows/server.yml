@@ -13,9 +13,34 @@ on:
       - "server/**"
       - "docs/api/openapi.yaml"
       - ".github/workflows/server.yml"
+  # Weekly vulnerability scan, so advisories published against code that
+  # hasn't changed still surface. Only the govulncheck job runs on schedule.
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
 
 jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      # Fails on any vulnerability reachable from our code, in a dependency
+      # or in the Go standard library (so it also catches a stale toolchain).
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
   server:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -30,8 +55,11 @@ jobs:
           cache-dependency-path: server/go.sum
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v9
         with:
+          # v2 is needed for Go 1.27; pinned so a new release can't break CI
+          # unannounced (Dependabot doesn't track this input).
+          version: v2.15.0
           working-directory: server
 
       - name: install ffmpeg

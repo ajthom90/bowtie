@@ -43,7 +43,10 @@ type dvrEnv struct {
 	aliceID int64
 }
 
-func newDVREnv(t *testing.T) *dvrEnv {
+func newDVREnv(t *testing.T) *dvrEnv { t.Helper(); return newDVREnvWith(t, nil) }
+
+// newDVREnvWith lets a test adjust the DVR's deps (nil: none).
+func newDVREnvWith(t *testing.T, adjust func(*dvr.Deps)) *dvrEnv {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -55,7 +58,11 @@ func newDVREnv(t *testing.T) *dvrEnv {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	svc := dvr.New(dvr.Deps{Store: st, Source: busySource{}, Dir: dir, Padding: prov.DVRPadding})
+	deps := dvr.Deps{Store: st, Source: busySource{}, Dir: dir, Padding: prov.DVRPadding}
+	if adjust != nil {
+		adjust(&deps)
+	}
+	svc := dvr.New(deps)
 	t.Cleanup(svc.Shutdown)
 	h := api.New(api.Deps{
 		Cfg: config.Config{}, Store: st, EPG: epg.NewService(st, prov), DVR: svc, Settings: prov,
