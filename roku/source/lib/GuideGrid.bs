@@ -1,0 +1,168 @@
+' Pure helpers for the grid guide (GuideScene): the time window to load,
+' row order, what a program block says, and what OK on it offers (Watch
+' now, Record, Record series). The scene builds the TimeGrid content from
+' these; times are ISO-8601 Z strings from GET /guide.
+
+namespace bowtie.guideGrid
+
+    ' Half-hour slots: the grid starts on the slot holding now.
+    function slotSecs() as integer
+        return 1800
+    end function
+
+    ' Hours of guide loaded per request (the server allows up to 24).
+    function windowHours() as integer
+        return 12
+    end function
+
+    ' Start of the half-hour slot holding nowSecs (seconds since epoch).
+    function windowStartSecs(nowSecs as integer) as integer
+        slot = bowtie.guideGrid.slotSecs()
+        return nowSecs - (nowSecs mod slot)
+    end function
+
+    ' "past" (ended), "now" (on air) or "future" for a program at nowIso.
+    function phase(program as dynamic, nowIso as string) as string
+        if program = invalid or program.start = invalid or program.stop = invalid then return "past"
+        if program.stop <= nowIso then return "past"
+        if program.start <= nowIso then return "now"
+        return "future"
+    end function
+
+    ' Guide rows (GET /guide: a bare array or {channels: […]}), favorites
+    ' first, otherwise in the server's order (by guide number).
+    function rows(data as dynamic) as object
+        list = data
+        if data = invalid then return []
+        if Type(data) <> "roArray"
+            if Type(data) = "roAssociativeArray" and data.channels <> invalid and Type(data.channels) = "roArray"
+                list = data.channels
+            else
+                return []
+            end if
+        end if
+        favs = []
+        rest = []
+        for each row in list
+            if row <> invalid and Type(row) = "roAssociativeArray" and row.channelId <> invalid
+                if row.programs = invalid or Type(row.programs) <> "roArray" then row.programs = []
+                if row.favorite = true
+                    favs.push(row)
+                else
+                    rest.push(row)
+                end if
+            end if
+        end for
+        favs.append(rest)
+        return favs
+    end function
+
+    ' A row's label in the grid's channel column: "5.1  KSTP", with a star
+    ' for a favorite.
+    function channelLabel(row as object) as string
+        gn = bowtie.recordings.asString(row.guideNumber)
+        name = bowtie.recordings.asString(row.name)
+        label = name
+        if gn <> "" then label = gn + "  " + name
+        if row.favorite = true then label = "★ " + label
+        return label
+    end function
+
+    ' A program block's text: the title, with a dot in front while it is
+    ' scheduled or recording and "New" after a first airing.
+    function blockTitle(program as object) as string
+        title = bowtie.recordings.asString(program.title)
+        if title = "" then title = "No information"
+        if program.locked = true then title = "Blocked"
+        if program.isNew = true then title = title + " · New"
+        if bowtie.guideGrid.isMarked(program) then title = "● " + title
+        return title
+    end function
+
+    ' True while the program has a recording that will happen or is
+    ' happening (a finished one does not stop another Record).
+    function isMarked(program as object) as boolean
+        mark = program.recording
+        if mark = invalid or Type(mark) <> "roAssociativeArray" then return false
+        s = bowtie.recordings.asString(mark.state)
+        return s = "scheduled" or s = "waiting" or s = "recording" or s = "converting" or s = "ready"
+    end function
+
+    ' OK on a program: { title, lines, buttons } for the dialog.
+    ' watchable: the row's channel can be joined right now (tuners free).
+    function options(row as object, program as object, nowIso as string, utcOffsetSec as integer) as object
+        ph = bowtie.guideGrid.phase(program, nowIso)
+        title = bowtie.recordings.asString(program.title)
+        if title = "" then title = "No information"
+        if program.locked = true then title = "Blocked by parental controls"
+
+        lines = []
+        when = bowtie.recordings.formatWhen(bowtie.recordings.asString(program.start), bowtie.recordings.asString(program.stop), nowIso, utcOffsetSec)
+        lines.push(bowtie.guideGrid.channelLabel(row) + " · " + when)
+        subtitle = bowtie.recordings.asString(program.subtitle)
+        if subtitle <> "" and program.locked <> true then lines.push(subtitle)
+        mark = program.recording
+        if mark <> invalid and Type(mark) = "roAssociativeArray"
+            markText = bowtie.recordings.guideMarkText(mark.state)
+            if markText <> "" then lines.push(markText)
+        end if
+        desc = bowtie.recordings.asString(program.description)
+        if desc <> "" and program.locked <> true
+            if Len(desc) > 240 then desc = Left(desc, 239) + "…"
+            lines.push(desc)
+        end if
+
+        buttons = []
+        if ph = "now" and program.locked <> true
+            if row.watchable = false
+                lines.push("All tuners are busy right now.")
+            else
+                buttons.push({ id: "watch", label: "Watch now" })
+            end if
+        end if
+        if ph <> "past"
+            if not bowtie.guideGrid.isMarked(program) then buttons.push({ id: "record", label: "Record" })
+            buttons.push({ id: "series", label: "Record series" })
+        else
+            lines.push("This program has ended.")
+        end if
+        if buttons.count() = 0
+            buttons.push({ id: "cancel", label: "OK" })
+        else
+            buttons.push({ id: "cancel", label: "Cancel" })
+        end if
+        return { title: title, lines: lines, buttons: buttons }
+    end function
+
+    ' The channels the player zaps through: rows that can be joined now,
+    ' as {id, guideNumber, name}.
+    function playerChannels(guideRows as object) as object
+        out = []
+        for each row in guideRows
+            if row.watchable <> false
+                out.push({ id: row.channelId, guideNumber: bowtie.recordings.asString(row.guideNumber), name: bowtie.recordings.asString(row.name) })
+            end if
+        end for
+        return out
+    end function
+
+    ' Index of channelId in playerChannels' list, or -1.
+    function indexOfChannel(channels as object, channelId as dynamic) as integer
+        if channelId = invalid then return -1
+        key = channelId.toStr()
+        for i = 0 to channels.count() - 1
+            if channels[i].id <> invalid and channels[i].id.toStr() = key then return i
+        end for
+        return -1
+    end function
+
+    ' channel id (string) → programs, the shape PlayerScene's guide takes.
+    function byId(guideRows as object) as object
+        out = {}
+        for each row in guideRows
+            out[row.channelId.toStr()] = row.programs
+        end for
+        return out
+    end function
+
+end namespace

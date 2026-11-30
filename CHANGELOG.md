@@ -18,6 +18,17 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   Prepared copies are deleted after 3 days unused, and first when disk is
   low. Design: `docs/superpowers/specs/2026-11-30-offline-downloads-design.md`.
 
+### Security
+
+- **Server: sign-in can no longer be used to overload the server.** After
+  20 failed sign-ins from one address, or 10 for one username, within 15
+  minutes, sign-in answers "too many attempts" until the window passes.
+  Only a few password checks run at once, unknown usernames take as long
+  to reject as wrong passwords, JSON request bodies are capped at 1 MiB,
+  and connections that send headers slowly or sit idle are closed.
+- **Server: new passwords must be at least 8 characters.** Existing
+  shorter passwords still sign in.
+
 ### Fixed
 
 - **Android: live TV stops when you leave the app.** Pressing Home on Fire TV
@@ -30,6 +41,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   recordings now take audio focus, so they no longer play over a phone call
   or another app's music.
 - Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
+
+### Security
+
+- **Only you (or an admin) can stop your stream.** Any signed-in account
+  could stop, or keep alive, another person's stream by its viewer ID, and
+  the "all tuners in use" reply handed those IDs to every account. Stopping
+  or heartbeating a stream with a sign-in now requires that it's yours or
+  that you're an admin (others get 403), and non-admins no longer see other
+  viewers' IDs in that reply.
 
 ## [0.26.1] — 2026-10-14
 

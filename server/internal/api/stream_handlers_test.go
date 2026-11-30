@@ -49,6 +49,7 @@ type stubStreams struct {
 	onStop        func(id string)
 	retime        func(viewerID, rendition string, raw []byte) ([]byte, bool)
 	timelines     map[string]timelineStub // viewerID → window + owner
+	owners        map[string]int64        // viewerID → owner (no timeline needed)
 	timelineBuilt []string                // viewers whose timeline was built
 }
 
@@ -187,8 +188,21 @@ type timelineStub struct {
 func (s *stubStreams) ViewerOwner(viewerID string) (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tl, ok := s.timelines[viewerID]
-	return tl.owner, ok
+	if tl, ok := s.timelines[viewerID]; ok {
+		return tl.owner, true
+	}
+	owner, ok := s.owners[viewerID]
+	return owner, ok
+}
+
+// setOwner records which user started viewerID.
+func (s *stubStreams) setOwner(viewerID string, userID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.owners == nil {
+		s.owners = make(map[string]int64)
+	}
+	s.owners[viewerID] = userID
 }
 
 // TimelineOf records that a timeline was built, so the test can check that
@@ -519,9 +533,10 @@ func TestCreateSessionErrors(t *testing.T) {
 func TestDeleteSessionBearerOrToken(t *testing.T) {
 	ss := newStubStreams()
 	h, st, _ := testAPIWithStreams(t, ss)
-	seedUser(t, st, "alice", "pass", "viewer")
+	alice := seedUser(t, st, "alice", "pass", "viewer")
 	viewerID := "viewer-del"
 	ss.register(viewerID, t.TempDir())
+	ss.setOwner(viewerID, alice.ID)
 
 	// Via stream token.
 	tok := stream.SignStreamToken([]byte(streamSecret), viewerID, time.Now().UTC().Add(time.Hour))
@@ -547,14 +562,98 @@ func TestDeleteSessionBearerOrToken(t *testing.T) {
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("bearer delete status=%d body=%q", rr.Code, rr.Body.String())
 	}
+	ss.mu.Lock()
+	if len(ss.stopped) != 2 {
+		t.Fatalf("bearer delete did not stop the viewer: stopped=%v", ss.stopped)
+	}
+	ss.mu.Unlock()
+}
+
+// loginAs signs in and returns a Bearer header for username.
+func loginAs(t *testing.T, h http.Handler, username, password string) map[string]string {
+	t.Helper()
+	rr := doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
+		"username": username, "password": password,
+	}, nil)
+	return map[string]string{"Authorization": "Bearer " + decodeLogin(t, rr).AccessToken}
+}
+
+// A signed-in user must not stop or keep alive another user's viewer with
+// their own Bearer token; the owner and admins can.
+func TestSessionStopAndHeartbeatRequireOwner(t *testing.T) {
+	ss := newStubStreams()
+	h, st, _ := testAPIWithStreams(t, ss)
+	alice := seedUser(t, st, "alice", "pass", "viewer")
+	seedUser(t, st, "mallory", "pass", "viewer")
+	seedUser(t, st, "admin", "adminpass", "admin")
+	viewerID := "viewer-alice"
+	ss.register(viewerID, t.TempDir())
+	ss.setOwner(viewerID, alice.ID)
+
+	mallory := loginAs(t, h, "mallory", "pass")
+	rr := doJSON(t, h, "DELETE", "/api/v1/sessions/"+viewerID, nil, mallory)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("other user's delete status=%d body=%q, want 403", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, "POST", "/api/v1/sessions/"+viewerID+"/heartbeat", nil, mallory)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("other user's heartbeat status=%d body=%q, want 403", rr.Code, rr.Body.String())
+	}
+	ss.mu.Lock()
+	if len(ss.stopped) != 0 || len(ss.touchCalls) != 0 {
+		t.Fatalf("non-owner reached the viewer: stopped=%v touched=%v", ss.stopped, ss.touchCalls)
+	}
+	ss.mu.Unlock()
+
+	// Owner heartbeats and stops.
+	owner := loginAs(t, h, "alice", "pass")
+	rr = doJSON(t, h, "POST", "/api/v1/sessions/"+viewerID+"/heartbeat", nil, owner)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("owner heartbeat status=%d body=%q", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, "DELETE", "/api/v1/sessions/"+viewerID, nil, owner)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("owner delete status=%d body=%q", rr.Code, rr.Body.String())
+	}
+
+	// Admin can stop anyone's viewer.
+	other := "viewer-alice-2"
+	ss.register(other, t.TempDir())
+	ss.setOwner(other, alice.ID)
+	rr = doJSON(t, h, "DELETE", "/api/v1/sessions/"+other, nil, loginAs(t, h, "admin", "adminpass"))
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("admin delete status=%d body=%q", rr.Code, rr.Body.String())
+	}
+	ss.mu.Lock()
+	if len(ss.stopped) != 2 || ss.stopped[0] != viewerID || ss.stopped[1] != other {
+		t.Fatalf("stopped=%v", ss.stopped)
+	}
+	ss.mu.Unlock()
+
+	// A viewer that no longer exists: DELETE stays an idempotent 204 and
+	// heartbeat is 404, for any signed-in user, without touching anything.
+	rr = doJSON(t, h, "DELETE", "/api/v1/sessions/gone", nil, mallory)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("unknown viewer delete status=%d body=%q", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, "POST", "/api/v1/sessions/gone/heartbeat", nil, mallory)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("unknown viewer heartbeat status=%d body=%q", rr.Code, rr.Body.String())
+	}
+	ss.mu.Lock()
+	if len(ss.stopped) != 2 || len(ss.touchCalls) != 1 {
+		t.Fatalf("unknown viewer reached the manager: stopped=%v touched=%v", ss.stopped, ss.touchCalls)
+	}
+	ss.mu.Unlock()
 }
 
 func TestHeartbeatStreamTokenAndBearer(t *testing.T) {
 	ss := newStubStreams()
 	h, st, _ := testAPIWithStreams(t, ss)
-	seedUser(t, st, "alice", "pass", "viewer")
+	alice := seedUser(t, st, "alice", "pass", "viewer")
 	viewerID := "viewer-hb"
 	ss.register(viewerID, t.TempDir())
+	ss.setOwner(viewerID, alice.ID)
 
 	// Stream token → 204 + Touch.
 	tok := stream.SignStreamToken([]byte(streamSecret), viewerID, time.Now().UTC().Add(time.Hour))
@@ -922,6 +1021,7 @@ func TestTunersBusyFilteredForViewers(t *testing.T) {
 			ID: "sess-enabled", ChannelID: 0, ChannelName: "NEWS",
 			Key: "k1", VideoCodec: "h264", Profile: "original", Backend: "software",
 			StartedAt: time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC),
+			Viewers:   []stream.ViewerInfo{{ID: "viewer-bob", Username: "bob"}},
 		},
 		{
 			ID: "sess-disabled", ChannelID: 0, ChannelName: "SECRET",
@@ -993,6 +1093,10 @@ func TestTunersBusyFilteredForViewers(t *testing.T) {
 	if len(viewerBody.Sessions) != 1 || viewerBody.Sessions[0].ID != "sess-enabled" {
 		t.Fatalf("viewer sessions=%+v, want only sess-enabled", viewerBody.Sessions)
 	}
+	// Other people's viewer IDs stay with admins; names are still shown.
+	if vs := viewerBody.Sessions[0].Viewers; len(vs) != 1 || vs[0].Username != "bob" || vs[0].ID != "" {
+		t.Fatalf("viewer 503 viewers=%+v, want bob without an ID", vs)
+	}
 
 	// Admin: both sessions.
 	rr = doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
@@ -1015,6 +1119,11 @@ func TestTunersBusyFilteredForViewers(t *testing.T) {
 	}
 	if len(adminBody.Sessions) != 2 {
 		t.Fatalf("admin sessions=%+v, want 2", adminBody.Sessions)
+	}
+	for _, se := range adminBody.Sessions {
+		if se.ID == "sess-enabled" && (len(se.Viewers) != 1 || se.Viewers[0].ID != "viewer-bob") {
+			t.Fatalf("admin 503 viewers=%+v, want viewer-bob's ID", se.Viewers)
+		}
 	}
 }
 

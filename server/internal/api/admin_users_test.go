@@ -53,7 +53,7 @@ func TestAdminListCreateUsers(t *testing.T) {
 	// Admin creates a user.
 	rr = doJSON(t, h, "POST", "/api/v1/admin/users", map[string]string{
 		"username":   "bob",
-		"password":   "bobpass",
+		"password":   "bobpass123",
 		"role":       "viewer",
 		"maxQuality": "medium",
 	}, map[string]string{
@@ -78,7 +78,7 @@ func TestAdminListCreateUsers(t *testing.T) {
 	// New user can login.
 	rr = doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
 		"username": "bob",
-		"password": "bobpass",
+		"password": "bobpass123",
 	}, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("bob login status = %d, body=%q", rr.Code, rr.Body.String())
@@ -100,7 +100,7 @@ func TestAdminPatchUser(t *testing.T) {
 	rr = doJSON(t, h, "PATCH", path, map[string]any{
 		"role":       "admin",
 		"maxQuality": "low",
-		"password":   "newpass",
+		"password":   "newpass123",
 	}, map[string]string{
 		"Authorization": "Bearer " + adminTok.AccessToken,
 	})
@@ -123,7 +123,7 @@ func TestAdminPatchUser(t *testing.T) {
 	// Password was changed.
 	rr = doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
 		"username": "viewer",
-		"password": "newpass",
+		"password": "newpass123",
 	}, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("login with new password: %d %s", rr.Code, rr.Body.String())

@@ -233,7 +233,7 @@ func TestScheduleRejectsPastAndBackwards(t *testing.T) {
 
 func TestRecordsWindowThenConverts(t *testing.T) {
 	e := newEnv(t)
-	r := e.schedule(t, "9.1", t0.Add(time.Minute), t0.Add(3*time.Minute))
+	r := e.schedule(t, "9.1", t0.Add(2*time.Minute), t0.Add(4*time.Minute))
 	e.svc.Tick() // before the window: nothing
 	if e.src.Opens() != 0 {
 		t.Fatal("opened before window")

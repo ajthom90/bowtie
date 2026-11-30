@@ -277,6 +277,27 @@ public sealed class BowtieClient
             await AuthedAsync(HttpMethod.Get, path, null, ct).ConfigureAwait(false));
     }
 
+    /// <summary>
+    /// Record a guide program, found by its exact start. A tuner clash throws
+    /// <see cref="RecordingConflictException"/>; <paramref name="force"/>
+    /// (Record anyway) schedules it at lower priority.
+    /// </summary>
+    public async Task<ScheduledRecording> ScheduleRecordingAsync(
+        long channelId, DateTimeOffset programStart, bool force = false, CancellationToken ct = default) =>
+        BowtieJson.Deserialize<ScheduledRecording>(
+            await AuthedAsync(HttpMethod.Post, "/api/v1/recordings",
+                BowtieJson.Serialize(new ScheduleRecordingRequest(channelId, programStart, force)), ct).ConfigureAwait(false));
+
+    /// <summary>
+    /// Record series with the server's defaults (this channel, new episodes,
+    /// keep all) from one of its airings; it schedules upcoming ones at once.
+    /// </summary>
+    public async Task<CreatedRecordingRule> CreateRecordingRuleAsync(
+        long channelId, DateTimeOffset programStart, CancellationToken ct = default) =>
+        BowtieJson.Deserialize<CreatedRecordingRule>(
+            await AuthedAsync(HttpMethod.Post, "/api/v1/recording-rules",
+                BowtieJson.Serialize(new CreateRuleRequest(channelId, programStart)), ct).ConfigureAwait(false));
+
     /// <summary>Cancel a scheduled recording, or delete a recording and its files.</summary>
     public Task DeleteRecordingAsync(long id, CancellationToken ct = default) =>
         AuthedAsync(HttpMethod.Delete, $"/api/v1/recordings/{Id(id)}", null, ct);
