@@ -18,6 +18,7 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Android: Bowtie pauses for calls and other apps' audio.** Live TV and
   recordings now take audio focus, so they no longer play over a phone call
   or another app's music.
+- Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
 
 ## [0.26.1] — 2026-10-14
 
