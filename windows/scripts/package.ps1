@@ -14,7 +14,8 @@
   made for this build. Either way the public certificate is written next to
   the bundle as a .cer so people can trust it before installing (see
   windows/README.md). The manifest's Publisher is set to the certificate's
-  subject, which MSIX requires.
+  subject, which MSIX requires. With -RequireSigning (tagged releases), a
+  missing certificate is an error instead of a self-signed fallback.
 
   When all three Store identity parameters (or WINDOWS_STORE_* environment
   variables) are set, also builds an unsigned .msixupload for Partner Center.
@@ -25,12 +26,17 @@
 
 .PARAMETER Label
   Text used in file names (defaults to the version).
+
+.PARAMETER RequireSigning
+  Fail instead of making a self-signed certificate when no PFX is given.
+  Release builds pass this so a missing secret can't ship a one-off cert.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Label = $Version,
     [string]$PfxPath = "",
     [string]$PfxPassword = "",
+    [switch]$RequireSigning,
     [string[]]$Platforms = @("x64", "ARM64"),
     [string]$StoreIdentityName = $env:WINDOWS_STORE_IDENTITY_NAME,
     [string]$StorePublisher = $env:WINDOWS_STORE_PUBLISHER,
@@ -100,6 +106,9 @@ Write-Host "Windows SDK tools: $($sdkBin.FullName)"
 $certDir = Join-Path $out "cert"
 New-Item -ItemType Directory -Force $certDir | Out-Null
 if (-not $PfxPath -and $env:WINDOWS_PFX_B64) {
+    if ([string]::IsNullOrEmpty($env:WINDOWS_PFX_PASSWORD)) {
+        throw "WINDOWS_PFX_B64 is set but WINDOWS_PFX_PASSWORD is empty."
+    }
     $PfxPath = Join-Path $certDir "signing.pfx"
     [IO.File]::WriteAllBytes($PfxPath, [Convert]::FromBase64String($env:WINDOWS_PFX_B64))
     $PfxPassword = $env:WINDOWS_PFX_PASSWORD
@@ -107,6 +116,8 @@ if (-not $PfxPath -and $env:WINDOWS_PFX_B64) {
 if ($PfxPath) {
     $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($PfxPath, $PfxPassword)
     Write-Host "Signing with the provided certificate: $($cert.Subject)"
+} elseif ($RequireSigning) {
+    throw "-RequireSigning: no signing certificate. Set WINDOWS_PFX_B64 and WINDOWS_PFX_PASSWORD (or -PfxPath/-PfxPassword)."
 } else {
     $PfxPassword = [Guid]::NewGuid().ToString("N")
     $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Bowtie" `

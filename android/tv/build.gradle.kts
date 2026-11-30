@@ -50,8 +50,17 @@ android {
                 "proguard-rules.pro",
             )
             // Prefer env-backed release keystore; fall back to debug for local assembleRelease.
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+            // BOWTIE_VERSION marks a versioned (CI release) build: never let that ship
+            // debug-signed, or existing installs can't update over it.
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning == null && !System.getenv("BOWTIE_VERSION").isNullOrBlank()) {
+                throw GradleException(
+                    "BOWTIE_VERSION is set but BOWTIE_KEYSTORE_FILE / _PASSWORD / _ALIAS / " +
+                        "_KEY_PASSWORD are not all set. Refusing to sign a versioned release " +
+                        "with the debug key.",
+                )
+            }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
         }
     }
 

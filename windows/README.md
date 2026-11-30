@@ -167,8 +167,9 @@ certificate, and sets the manifest's `Publisher` to that certificate's
 subject (MSIX requires them to match).
 
 - **Default (no secrets)**: a new self-signed `CN=Bowtie` certificate per
-  build. Fine for sideloading, but people re-trust the new `.cer` on each
-  update.
+  build. Fine for local and branch builds, but people would re-trust a new
+  `.cer` on each update, so tagged releases (`release.yml`) refuse it and
+  fail unless the secrets below are set.
 - **A permanent certificate**: add repository secrets `WINDOWS_PFX_B64`
   (`[Convert]::ToBase64String([IO.File]::ReadAllBytes("bowtie.pfx"))`) and
   `WINDOWS_PFX_PASSWORD`. CI then signs every release with it, so users trust
