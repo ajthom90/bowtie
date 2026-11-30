@@ -1,0 +1,14 @@
+{
+  "extends": "bsconfig.json",
+  "files": [
+    "manifest",
+    "source/**/*",
+    "components/**/*",
+    "images/**/*"
+  ],
+  "manifest": {
+    "bs_const": {
+      "DEV_TOOLS": true
+    }
+  }
+}

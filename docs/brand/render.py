@@ -163,7 +163,10 @@ render(lockup(1280, 720, 720 * 0.44), "android/tv/src/main/res/drawable/banner.p
 # android/*/src/main/res/drawable; keep its paths in sync with bowtie-mark.svg.
 
 # ---------------------------------------------------------------- Roku
-render(lockup(1344, 840, 840 * 0.46), "roku/images/mm_icon_focus_hd.png", 336, 210, opaque=True)
+# Focus icons at Roku's current sizes (FHD 540x405, HD 290x218, SD 246x140).
+# The FHD icon doubles as the Streaming Store poster (540x405).
+render(lockup(2160, 1620, 1620 * 0.36), "roku/images/mm_icon_focus_fhd.png", 540, 405, opaque=True)
+render(lockup(1160, 872, 872 * 0.36), "roku/images/mm_icon_focus_hd.png", 290, 218, opaque=True)
 render(lockup(1230, 700, 700 * 0.46), "roku/images/mm_icon_focus_sd.png", 246, 140, opaque=True)
 for w, h, name in ((1920, 1080, "fhd"), (1280, 720, "hd")):
     body = stacked(w, h, h * 0.34)

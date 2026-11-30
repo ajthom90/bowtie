@@ -50,6 +50,11 @@ jobs:
             echo "zip must not contain .bs sources or node_modules" >&2
             exit 1
           fi
+          if unzip -l out/bowtie-roku.zip | grep -E "SelfTestScene|source/tests/"; then
+            echo "store zip must not contain developer tools" >&2
+            exit 1
+          fi
+          unzip -p out/bowtie-roku.zip manifest | grep -qx "bs_const=DEV_TOOLS=false"
           echo ZIP_OK
 
       - name: upload channel zip

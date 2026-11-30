@@ -22,7 +22,7 @@ curl -F "mysubmit=Install" -F "archive=@bowtie-roku-<version>.zip" \
   "http://rokudev:<password>@<roku-ip>/plugin_install"
 ```
 
-   - Or the deploy script (builds the zip with `npm run package`, then posts `roku/out/bowtie-roku.zip` to the Roku's dev installer):
+   - Or the deploy script (builds a development zip with `npm run package:dev`, then posts `roku/out/bowtie-roku.zip` to the Roku's dev installer):
 
 ```bash
 cd roku && ROKU_IP=<roku-ip> ROKU_DEV_PASSWORD=<password> npm run deploy
@@ -33,6 +33,9 @@ cd roku && ROKU_IP=<roku-ip> ROKU_DEV_PASSWORD=<password> npm run deploy
 ```bash
 curl "http://<roku-ip>:8060/launch/dev?selftest=1"
 ```
+
+   The self-test scene and the debug overlay are only in development builds
+   (`npm run package:dev` or `npm run deploy`), not in release zips.
 
 ---
 

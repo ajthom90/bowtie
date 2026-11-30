@@ -11,6 +11,7 @@
 ' the sign-in code, and stops once signed in (showHome) or on its own.
 
 import "pkg:/source/lib/Registry.bs"
+import "pkg:/source/lib/LaunchBeacons.bs"
 
 sub init()
     m.top.backgroundURI = ""
@@ -30,6 +31,9 @@ sub init()
     m.offlineButtons.observeField("buttonSelected", "onOfflineButton")
 
     m.phase = "connect"
+    ' Certification launch beacons (bowtie.beacons): Connect and Login are
+    ' sign-in dialogs; AppLaunchComplete once Home first settles.
+    m.beacons = bowtie.beacons.newState()
     m.bootRefreshId = "boot-refresh"
     m.serverUrl = ""
     m.pairTask = invalid
@@ -53,6 +57,7 @@ sub init()
     m.connectScene.observeField("connected", "onConnected")
     m.loginScene.observeField("signedIn", "onSignedIn")
     m.loginScene.observeField("changeServer", "onChangeServer")
+    m.homeScene.observeField("settled", "onHomeSettled")
     m.homeScene.observeField("openSettings", "onOpenSettings")
     m.homeScene.observeField("selectedChannel", "onSelectedChannel")
     m.homeScene.observeField("openRecordings", "onOpenRecordings")
@@ -297,6 +302,7 @@ end sub
 sub setPhase(phase as string)
     previous = m.phase
     m.phase = phase
+    signalBeacons(bowtie.beacons.onPhase(m.beacons, phase))
 
     m.checkingGroup.visible = false
     m.offlineGroup.visible = false
@@ -346,4 +352,15 @@ sub setPhase(phase as string)
         m.playerScene.visible = true
         m.playerScene.setFocus(true)
     end if
+end sub
+
+sub onHomeSettled()
+    if m.homeScene.settled <> true then return
+    signalBeacons(bowtie.beacons.onHomeSettled(m.beacons))
+end sub
+
+sub signalBeacons(names as object)
+    for each name in names
+        m.top.signalBeacon(name)
+    end for
 end sub

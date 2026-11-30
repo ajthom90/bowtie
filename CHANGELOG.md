@@ -7,6 +7,18 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Roku: ready for Streaming Store certification checks.** The app now
+  tells the Roku when it has finished starting (the launch beacons Roku times
+  against its 15-second limit), with Connect and Sign in counted as sign-in
+  dialogs. The manifest moves to RSG 1.3, adds the full-HD focus icon and the
+  current HD icon size, and asks for low-memory warnings. The subtitle now
+  reads "Live TV from your own antenna".
+- **Roku: store builds leave out developer tools.** The self-test scene and
+  the Info-key debug overlay are only in development builds
+  (`npm run package:dev`, used by `npm run deploy`).
+
 ## [0.26.1] — 2026-10-14
 
 ### Added

@@ -11,6 +11,9 @@
         <!-- Continue watching item to resume (a normalized recording); AppScene
              hands it to RecordingsScene, which plays it from its saved position. -->
         <field id="resumeRecording" type="assocarray" alwaysNotify="true" />
+        <!-- Set each time a load ends with something on screen to act on (the
+             list, the empty note or an error): AppScene's launch beacon. -->
+        <field id="settled" type="boolean" alwaysNotify="true" value="false" />
     </interface>
     <script type="text/brightscript" uri="HomeScene.bs" />
     <children>

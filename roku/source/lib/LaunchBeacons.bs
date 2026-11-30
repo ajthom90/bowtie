@@ -1,0 +1,47 @@
+' Roku launch beacons (certification 3.2): which roSGScene.signalBeacon
+' names to fire as the app moves between screens on its way to Home.
+'
+' - AppLaunchComplete once, the first time Home has finished loading (its
+'   channel list, the empty note or an error is on screen and focusable).
+' - Connect and Login before that are sign-in dialogs: AppDialogInitiate when
+'   the first one shows, AppDialogComplete when Home is reached. Roku leaves
+'   dialog time out of the launch time it measures.
+' - Nothing after launch: changing server or signing out later sends none.
+'
+' Pure: state is a plain AA from newState(), mutated in place; each call
+' returns the beacon names to fire, in order (often none).
+
+namespace bowtie.beacons
+
+    function newState() as object
+        return { launched: false, dialogOpen: false }
+    end function
+
+    ' The app moved to this phase (AppScene's setPhase names).
+    function onPhase(state as object, phase as string) as object
+        out = []
+        if state.launched = true then return out
+        if (phase = "connect" or phase = "login") and state.dialogOpen <> true
+            state.dialogOpen = true
+            out.push("AppDialogInitiate")
+        else if phase = "home" and state.dialogOpen = true
+            state.dialogOpen = false
+            out.push("AppDialogComplete")
+        end if
+        return out
+    end function
+
+    ' Home finished its first load and can take input.
+    function onHomeSettled(state as object) as object
+        out = []
+        if state.launched = true then return out
+        if state.dialogOpen = true
+            state.dialogOpen = false
+            out.push("AppDialogComplete")
+        end if
+        state.launched = true
+        out.push("AppLaunchComplete")
+        return out
+    end function
+
+end namespace

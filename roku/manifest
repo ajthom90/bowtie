@@ -1,9 +1,12 @@
 title=Bowtie
-subtitle=HDHomeRun live TV streaming
+subtitle=Live TV from your own antenna
 major_version=0
 minor_version=1
 build_version=0
+bs_const=DEV_TOOLS=false
+rsg_version=1.3
 ui_resolutions=fhd
+mm_icon_focus_fhd=pkg:/images/mm_icon_focus_fhd.png
 mm_icon_focus_hd=pkg:/images/mm_icon_focus_hd.png
 mm_icon_focus_sd=pkg:/images/mm_icon_focus_sd.png
 splash_screen_fhd=pkg:/images/splash_screen_fhd.png
