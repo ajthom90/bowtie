@@ -144,7 +144,7 @@ func TestSessionMigrationBackfillsIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	list, err := s.ListSessions(uid, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)

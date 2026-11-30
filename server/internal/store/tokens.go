@@ -132,7 +132,7 @@ func (s *Store) ListSessions(userID int64, now time.Time) ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Session
 	for rows.Next() {
 		var x Session
