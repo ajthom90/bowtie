@@ -76,7 +76,11 @@ struct MacLivePlayerView: View {
             }
 
             VStack(spacing: 8) {
-                if sleepTimer.isWarning, let remaining = sleepTimer.remaining {
+                if let left = playerModel.idlePromptRemaining {
+                    IdlePromptBanner(remaining: left) {
+                        playerModel.keepWatching()
+                    }
+                } else if sleepTimer.isWarning, let remaining = sleepTimer.remaining {
                     SleepWarningBanner(remaining: remaining) {
                         sleepTimer.extend()
                     }
@@ -179,6 +183,9 @@ struct MacLivePlayerView: View {
             Text("You're watching \(playerModel.currentChannel?.name ?? "this channel") with your group. Watching \(zap.name) leaves the group.")
         }
         #endif
+        .drivesIdleWatch(playerModel) {
+            bridge.player?.timeControlStatus == .paused
+        }
         .drivesSleepTimer(sleepTimer) {
             // Stop here, not in onDisappear: that keeps the session for PiP.
             stallRetryTask?.cancel()
@@ -523,9 +530,15 @@ struct MacLivePlayerView: View {
 
         case .failed(let message):
             panel {
+                if playerModel.stoppedForIdle {
+                    Text(IdleWatch.stoppedTitle)
+                        .font(Theme.title(18))
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center)
+                }
                 Text(message)
                     .font(Theme.body(15))
-                    .foregroundStyle(Theme.alert)
+                    .foregroundStyle(playerModel.stoppedForIdle ? Theme.dim : Theme.alert)
                     .multilineTextAlignment(.center)
             }
 
@@ -534,11 +547,17 @@ struct MacLivePlayerView: View {
         }
     }
 
+    /// Resume after "Still watching?" stopped playback; Try Again otherwise.
+    private var retryLabel: String {
+        if case .failed = playerModel.state, playerModel.stoppedForIdle { return IdleWatch.resumeLabel }
+        return "Try Again"
+    }
+
     private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 14) {
             content()
             HStack(spacing: 12) {
-                Button("Try Again") {
+                Button(retryLabel) {
                     Task { await playerModel.retry() }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -642,7 +661,8 @@ struct MacLivePlayerView: View {
         stallRetryTask = Task { @MainActor in
             while !Task.isCancelled {
                 if stallAttempt >= Self.stallBackoffs.count {
-                    playerModel.stallFailed()
+                    // Opens a new session by itself (RecoveryBudget), else fails.
+                    await playerModel.playbackFailed()
                     return
                 }
                 let delay = Self.stallBackoffs[stallAttempt]
@@ -664,6 +684,8 @@ struct MacLivePlayerView: View {
 
     /// Show the chrome and restart its hide timer (mouse movement bumps it).
     private func bumpChrome() {
+        // Mouse movement and clicks land here: they count for "Still watching?".
+        playerModel.noteActivity()
         if !showChrome {
             showChrome = true
         }

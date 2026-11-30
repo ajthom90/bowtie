@@ -46,6 +46,7 @@ final class TVSleepTimerSupport {
     private enum ContextualAction: Equatable {
         case none
         case keepWatching
+        case stillWatching
         case skipAd
     }
 
@@ -70,10 +71,13 @@ final class TVSleepTimerSupport {
         timer: SleepTimer,
         programEnd: Date?,
         warning: Bool,
-        skipAd: (() -> Void)? = nil
+        skipAd: (() -> Void)? = nil,
+        idleKeepWatching: (() -> Void)? = nil
     ) {
         host?.rootView = TVSleepPanel(timer: timer, programEnd: programEnd)
-        let wanted: ContextualAction = warning ? .keepWatching : (skipAd != nil ? .skipAd : .none)
+        let wanted: ContextualAction = idleKeepWatching != nil
+            ? .stillWatching
+            : warning ? .keepWatching : (skipAd != nil ? .skipAd : .none)
         guard wanted != shownAction else { return }
         shownAction = wanted
         switch wanted {
@@ -81,6 +85,9 @@ final class TVSleepTimerSupport {
             vc.contextualActions = []
         case .keepWatching:
             vc.contextualActions = [UIAction(title: "Keep watching") { [weak timer] _ in timer?.extend() }]
+        case .stillWatching:
+            // "Still watching?" (IdleWatch): answers the live player's prompt.
+            vc.contextualActions = [UIAction(title: "Keep watching") { _ in idleKeepWatching?() }]
         case .skipAd:
             vc.contextualActions = [
                 UIAction(title: "Skip ad", image: UIImage(systemName: "forward.end.fill")) { _ in skipAd?() },

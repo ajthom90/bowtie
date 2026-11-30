@@ -50,11 +50,20 @@ struct TVPlayerView: View {
                 },
                 sleepTimer: sleepTimer,
                 sleepProgramEnd: programEnd(playerModel.currentChannel ?? channel),
-                sleepWarning: sleepTimer.isWarning
+                sleepWarning: sleepTimer.isWarning,
+                idleKeepWatching: playerModel.idlePromptRemaining != nil
+                    ? { playerModel.keepWatching() }
+                    : nil,
+                onActivity: { playerModel.noteActivity() }
             )
             .ignoresSafeArea()
 
-            if sleepTimer.isWarning, let remaining = sleepTimer.remaining {
+            if let left = playerModel.idlePromptRemaining {
+                // Keep watching is the player's contextual action (remote focus).
+                IdlePromptBanner(remaining: left)
+                    .padding(.top, 60)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else if sleepTimer.isWarning, let remaining = sleepTimer.remaining {
                 // Keep watching is the player's contextual action (remote focus).
                 SleepWarningBanner(remaining: remaining)
                     .padding(.top, 60)
@@ -145,6 +154,9 @@ struct TVPlayerView: View {
         }
         .drivesSleepTimer(sleepTimer) {
             Task { await leave() }
+        }
+        .drivesIdleWatch(playerModel) {
+            bridge.player?.timeControlStatus == .paused
         }
         // SharePlay: bind the group to the AVPlayer, whichever came first.
         .task(id: coordinationKey) {
@@ -268,9 +280,15 @@ struct TVPlayerView: View {
 
         case .failed(let message):
             VStack(spacing: 20) {
+                if playerModel.stoppedForIdle {
+                    Text(IdleWatch.stoppedTitle)
+                        .font(Theme.title(28))
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center)
+                }
                 Text(message)
                     .font(Theme.body(24))
-                    .foregroundStyle(Theme.alert)
+                    .foregroundStyle(playerModel.stoppedForIdle ? Theme.dim : Theme.alert)
                     .multilineTextAlignment(.center)
                 errorActions
             }
@@ -288,15 +306,21 @@ struct TVPlayerView: View {
         }
     }
 
+    /// Resume after "Still watching?" stopped playback; Try again otherwise.
+    private var retryLabel: String {
+        if case .failed = playerModel.state, playerModel.stoppedForIdle { return IdleWatch.resumeLabel }
+        return "Try again"
+    }
+
     private var errorActions: some View {
         HStack(spacing: 24) {
             Button {
                 Task { await playerModel.retry() }
             } label: {
-                Text("Try again")
+                Text(retryLabel)
                     .font(Theme.label(22))
             }
-            .accessibilityLabel("Try again")
+            .accessibilityLabel(retryLabel)
 
             Button {
                 Task { await leave() }
@@ -389,7 +413,8 @@ struct TVPlayerView: View {
         stallRetryTask = Task { @MainActor in
             while !Task.isCancelled {
                 if stallAttempt >= Self.stallBackoffs.count {
-                    playerModel.stallFailed()
+                    // Opens a new session by itself (RecoveryBudget), else fails.
+                    await playerModel.playbackFailed()
                     return
                 }
                 let delay = Self.stallBackoffs[stallAttempt]
@@ -688,9 +713,15 @@ private struct TVPlayerContainer: UIViewControllerRepresentable {
     var sleepTimer: SleepTimer
     var sleepProgramEnd: Date?
     var sleepWarning: Bool
+    /// Set while "Still watching?" is up: the contextual Keep watching answers it.
+    var idleKeepWatching: (() -> Void)?
+    /// Any remote press or touch-surface tap ("Still watching?").
+    var onActivity: () -> Void = {}
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
+        context.coordinator.onActivity = onActivity
+        context.coordinator.watchActivity(on: vc.view)
         // Spec D: native live-DVR scrubber (do not force linear-only playback).
         vc.showsPlaybackControls = true
         vc.requiresLinearPlayback = false
@@ -713,11 +744,13 @@ private struct TVPlayerContainer: UIViewControllerRepresentable {
             droppedFrames: droppedFrames,
             signalLine: signalLine
         )
+        context.coordinator.onActivity = onActivity
         context.coordinator.sleep.update(
             vc,
             timer: sleepTimer,
             programEnd: sleepProgramEnd,
-            warning: sleepWarning
+            warning: sleepWarning,
+            idleKeepWatching: idleKeepWatching
         )
     }
 
@@ -738,6 +771,28 @@ private struct TVPlayerContainer: UIViewControllerRepresentable {
         private var qualityHost: UIHostingController<TVQualityPanel>?
         private var statsHost: UIHostingController<TVStatsPanel>?
         let sleep = TVSleepTimerSupport()
+        private let activityWatcher = ActivityWatcher()
+        var onActivity: () -> Void {
+            get { activityWatcher.onActivity }
+            set { activityWatcher.onActivity = newValue }
+        }
+
+        /// Sees every remote press and touch-surface tap without taking it
+        /// from the player's own controls.
+        func watchActivity(on view: UIView) {
+            let presses = UITapGestureRecognizer(target: activityWatcher, action: #selector(ActivityWatcher.seen))
+            presses.allowedPressTypes = [
+                UIPress.PressType.select, .playPause, .menu, .upArrow, .downArrow, .leftArrow, .rightArrow,
+            ].map { NSNumber(value: $0.rawValue) }
+            presses.cancelsTouchesInView = false
+            presses.delegate = activityWatcher
+            view.addGestureRecognizer(presses)
+            let touches = UITapGestureRecognizer(target: activityWatcher, action: #selector(ActivityWatcher.seen))
+            touches.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            touches.cancelsTouchesInView = false
+            touches.delegate = activityWatcher
+            view.addGestureRecognizer(touches)
+        }
 
         init(
             maxQuality: String,
@@ -900,5 +955,33 @@ private struct TVStatsPanel: View {
                 caps: Caps.make(maxHeight: 2160)
             )
         )
+    }
+}
+
+/// Watches remote presses and touch-surface taps for "Still watching?"
+/// without taking them from the player's own controls: it notes each one as
+/// it arrives and declines to handle it.
+final class ActivityWatcher: NSObject, UIGestureRecognizerDelegate {
+    var onActivity: () -> Void = {}
+
+    @objc func seen() {
+        onActivity()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+        onActivity()
+        return false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        onActivity()
+        return false
     }
 }

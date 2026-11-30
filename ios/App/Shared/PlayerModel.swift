@@ -22,6 +22,13 @@ import BowtieKit
 /// - Slow start: `StartingCopy.slowAfter` into `.starting`, `isSlowStart`
 ///   turns true and `startingText` says the stream is still buffering. Every
 ///   zap / new start resets it.
+/// - Recovery: `playbackFailed()` (the player's own retries ran out) and a
+///   heartbeat 404 (viewer gone) open a new session by themselves within
+///   `RecoveryBudget`; only then `.failed`. `.failed` and `.tunersBusy` never
+///   hold a viewer: it is deleted and beats stop.
+/// - "Still watching?" (`IdleWatch`): the player reports input
+///   (`noteActivity`) and pauses (`setPaused`) and calls `tickIdle` about once
+///   a second; `idlePromptRemaining` drives the prompt.
 @Observable
 @MainActor
 public final class PlayerModel {
@@ -90,8 +97,22 @@ public final class PlayerModel {
     /// This start has been `.starting` for `StartingCopy.slowAfter`.
     public private(set) var isSlowStart = false
 
+    /// An automatic restart (after a playback failure) is opening a new session.
+    public private(set) var isReconnecting = false
+
+    /// "Still watching?" is up with this long left; nil when not asking.
+    public private(set) var idlePromptRemaining: TimeInterval?
+
+    /// The last `.failed` came from an unanswered "Still watching?": show
+    /// `IdleWatch` copy and Resume.
+    public private(set) var stoppedForIdle = false
+
+    public static let reconnectingText = "Reconnecting…"
+
     /// The spinner's text while `.starting`.
-    public var startingText: String { StartingCopy.text(slow: isSlowStart) }
+    public var startingText: String {
+        isReconnecting ? Self.reconnectingText : StartingCopy.text(slow: isSlowStart)
+    }
 
     /// The live session is open (playing, or reconnecting after a stall).
     private var isSessionOpen: Bool {
@@ -135,6 +156,10 @@ public final class PlayerModel {
     private var generation: UInt64 = 0
     /// Mid-play 403: one silent replace, then fail.
     private var authFailureRetried = false
+    private var recovery = RecoveryBudget()
+    private let now: () -> Date
+    private var lastActivity: Date
+    private var pausedSince: Date?
 
     public init(
         client: BowtieClient,
@@ -142,8 +167,11 @@ public final class PlayerModel {
         debounce: Duration = .milliseconds(400),
         clock: any Clock<Duration> = ContinuousClock(),
         heartbeatInterval: Duration = PlayerModel.heartbeatInterval,
-        slowStartClock: any Clock<Duration> = ContinuousClock()
+        slowStartClock: any Clock<Duration> = ContinuousClock(),
+        now: @escaping () -> Date = { Date() }
     ) {
+        self.now = now
+        self.lastActivity = now()
         self.client = client
         self.caps = caps
         self.debounce = debounce
@@ -177,7 +205,15 @@ public final class PlayerModel {
         }
         currentChannel = channel
         authFailureRetried = false
+        startOver()
         await scheduleReplace()
+    }
+
+    /// A start the viewer asked for: a fresh recovery budget, no reconnect text.
+    private func startOver() {
+        recovery.reset()
+        isReconnecting = false
+        stoppedForIdle = false
     }
 
     /// Quality change: same replace machine, keeps the current channel.
@@ -185,6 +221,7 @@ public final class PlayerModel {
         selectedProfile = p
         guard currentChannel != nil else { return }
         authFailureRetried = false
+        startOver()
         await scheduleReplace()
     }
 
@@ -204,6 +241,8 @@ public final class PlayerModel {
         currentChannel = nil
         lastSession = nil
         authFailureRetried = false
+        isReconnecting = false
+        idlePromptRemaining = nil
 
         if let viewerId {
             await client.deleteSession(viewerId: viewerId)
@@ -215,7 +254,7 @@ public final class PlayerModel {
     public func playbackAuthFailed() async {
         guard case .playing = state else { return }
         if authFailureRetried {
-            state = .failed(Self.playbackAuthFailedMessage)
+            failAndRelease(Self.playbackAuthFailedMessage)
             return
         }
         authFailureRetried = true
@@ -241,16 +280,92 @@ public final class PlayerModel {
         state = .playing(session)
     }
 
-    /// Stall retries exhausted → failed with retryable copy.
-    public func stallFailed(_ message: String? = nil) {
-        state = .failed(message ?? Self.stallFailedMessage)
+    /// The player's own retries (1s, 2s, 4s) ran out: open a new session by
+    /// itself while `RecoveryBudget` allows, else `stallFailed`.
+    public func playbackFailed(_ message: String? = nil) async {
+        switch state {
+        case .playing, .stalled, .starting:
+            break
+        default:
+            return
+        }
+        if currentChannel != nil, recovery.allowRestart(now: now()) {
+            isReconnecting = true
+            await scheduleReplace()
+            return
+        }
+        stallFailed(message)
     }
 
-    /// Retry after tuners-busy or other recoverable failure (same channel).
+    /// Give up: failed with retryable copy, and the viewer is let go so the
+    /// error screen never holds a tuner (Try again opens a new one).
+    public func stallFailed(_ message: String? = nil) {
+        failAndRelease(message ?? Self.stallFailedMessage)
+    }
+
+    private func failAndRelease(_ message: String, idle: Bool = false) {
+        replaceTask?.cancel()
+        replaceTask = nil
+        resetSlowStart()
+        stopHeartbeat()
+        generation &+= 1
+        let viewerId = activeViewerId
+        activeViewerId = nil
+        lastSession = nil
+        isReconnecting = false
+        idlePromptRemaining = nil
+        stoppedForIdle = idle
+        if let viewerId {
+            let client = client
+            Task { await client.deleteSession(viewerId: viewerId) }
+        }
+        state = .failed(message)
+    }
+
+    /// Retry after tuners-busy or other recoverable failure (same channel);
+    /// Resume after "Still watching?".
     public func retry() async {
         guard currentChannel != nil else { return }
         authFailureRetried = false
+        startOver()
         await scheduleReplace()
+    }
+
+    // MARK: - Still watching?
+
+    /// Any tap, click, pointer move or remote press while the player is shown.
+    public func noteActivity() {
+        // While the prompt is up only Keep watching answers it.
+        guard idlePromptRemaining == nil else { return }
+        lastActivity = now()
+    }
+
+    /// "Keep watching" on the prompt.
+    public func keepWatching() {
+        lastActivity = now()
+        idlePromptRemaining = nil
+    }
+
+    public func setPaused(_ paused: Bool) {
+        if !paused {
+            pausedSince = nil
+        } else if pausedSince == nil {
+            pausedSince = now()
+        }
+    }
+
+    /// About once a second: show, count down or act on "Still watching?".
+    public func tickIdle() {
+        guard isSessionOpen else {
+            if idlePromptRemaining != nil { idlePromptRemaining = nil }
+            return
+        }
+        let left = IdleWatch.remaining(now: now(), lastActivity: lastActivity, pausedSince: pausedSince)
+        if let left, left <= 0 {
+            failAndRelease(IdleWatch.stoppedMessage, idle: true)
+            return
+        }
+        if idlePromptRemaining != left { idlePromptRemaining = left }
     }
 
     // MARK: - SharePlay
@@ -460,6 +575,10 @@ public final class PlayerModel {
             }
             activeViewerId = session.viewerId
             lastSession = session
+            isReconnecting = false
+            // A new session counts as activity (someone just started or resumed it).
+            lastActivity = now()
+            pausedSince = nil
             state = .playing(session)
             resetSlowStart()
             moveGroupIfSharing(channel: channel, session: session)
@@ -474,6 +593,7 @@ public final class PlayerModel {
             )
         } catch {
             guard isCurrent(gen) else { return }
+            isReconnecting = false
             state = .failed(ViewerErrorCopy.message(for: error))
         }
     }
@@ -505,6 +625,12 @@ public final class PlayerModel {
                     self.signal = signal
                 case .failure(.parental(let message)):
                     self.parentalStop(viewerId: viewerId, message: message)
+                    return
+                case .failure(.notFound):
+                    // Reaped or the server restarted: nothing to DELETE; open a new one.
+                    self.activeViewerId = nil
+                    self.heartbeatTask = nil
+                    await self.playbackFailed()
                     return
                 case .failure:
                     // No new reading: keep the last one.
@@ -549,6 +675,11 @@ public final class PlayerModel {
         generation gen: UInt64,
         isRetry: Bool
     ) async {
+        if case .negotiationFailed = error, !isRetry {
+            // Retrying at Auto: still the same (re)start.
+        } else {
+            isReconnecting = false
+        }
         switch error {
         case .negotiationFailed:
             // 422: force Auto and retry once; second 422 → device-can't-play.

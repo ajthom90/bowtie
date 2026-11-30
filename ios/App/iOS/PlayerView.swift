@@ -84,7 +84,11 @@ struct PlayerView: View {
             }
 
             VStack(spacing: 8) {
-                if sleepTimer.isWarning, let remaining = sleepTimer.remaining {
+                if let left = playerModel.idlePromptRemaining {
+                    IdlePromptBanner(remaining: left) {
+                        playerModel.keepWatching()
+                    }
+                } else if sleepTimer.isWarning, let remaining = sleepTimer.remaining {
                     SleepWarningBanner(remaining: remaining) {
                         sleepTimer.extend()
                     }
@@ -174,6 +178,9 @@ struct PlayerView: View {
         }
         .drivesSleepTimer(sleepTimer) {
             Task { await leave() }
+        }
+        .drivesIdleWatch(playerModel) {
+            bridge.player?.timeControlStatus == .paused
         }
         .task(id: coordinationKey) {
             coordinatePlayback()
@@ -619,9 +626,15 @@ struct PlayerView: View {
 
         case .failed(let message):
             VStack(spacing: 14) {
+                if playerModel.stoppedForIdle {
+                    Text(IdleWatch.stoppedTitle)
+                        .font(Theme.title(18))
+                        .foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.center)
+                }
                 Text(message)
                     .font(Theme.body(16))
-                    .foregroundStyle(Theme.alert)
+                    .foregroundStyle(playerModel.stoppedForIdle ? Theme.dim : Theme.alert)
                     .multilineTextAlignment(.center)
                 errorActions
             }
@@ -638,12 +651,18 @@ struct PlayerView: View {
         }
     }
 
+    /// Resume after "Still watching?" stopped playback; Try again otherwise.
+    private var retryLabel: String {
+        if case .failed = playerModel.state, playerModel.stoppedForIdle { return IdleWatch.resumeLabel }
+        return "Try again"
+    }
+
     private var errorActions: some View {
         HStack(spacing: 12) {
             Button {
                 Task { await playerModel.retry() }
             } label: {
-                Text("Try again")
+                Text(retryLabel)
                     .font(Theme.label(16))
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
@@ -652,7 +671,7 @@ struct PlayerView: View {
                     .clipShape(RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Try again")
+            .accessibilityLabel(retryLabel)
 
             Button {
                 Task { await leave() }
@@ -757,7 +776,8 @@ struct PlayerView: View {
         stallRetryTask = Task { @MainActor in
             while !Task.isCancelled {
                 if stallAttempt >= Self.stallBackoffs.count {
-                    playerModel.stallFailed()
+                    // Opens a new session by itself (RecoveryBudget), else fails.
+                    await playerModel.playbackFailed()
                     return
                 }
                 let delay = Self.stallBackoffs[stallAttempt]
@@ -782,6 +802,8 @@ struct PlayerView: View {
     /// Show the chrome and restart its hide timer. Opening a menu passes a
     /// longer delay: hiding the chrome would close the menu mid-choice.
     private func bumpChrome(for delay: Duration = Self.chromeHideDelay) {
+        // Every tap lands here: it counts for "Still watching?".
+        playerModel.noteActivity()
         showChrome = true
         hideChromeTask?.cancel()
         guard !isBlockingError else { return }

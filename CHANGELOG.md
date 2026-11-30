@@ -7,6 +7,28 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **"Still watching?" in every app.** Live TV paused for 15 minutes, or
+  playing for 4 hours with no button press, tap or mouse movement, asks
+  "Still watching?". With no answer in 60 seconds, playback stops and the
+  tuner is freed; **Resume** starts it again. Web Multiview asks once for all
+  its tiles. Same rules on web, Roku, Android phone and TV, iPhone, iPad,
+  Apple TV, Mac, Windows and Xbox.
+
+### Fixed
+
+- **Live TV recovers by itself.** When a stream stops (network drop, the
+  server restarting, a phone or tab waking from sleep, the server ending the
+  stream), the player now reconnects with a fresh session, up to twice a
+  minute, before showing an error. The web player also retries in place
+  first (reload for network errors, decoder reset for media errors), and a
+  web page coming back from sleep checks its stream straight away.
+- **Error screens no longer hold a tuner.** When playback gives up, the app
+  now ends its server session instead of keeping it alive with heartbeats
+  until someone pressed Try again or Back. Xbox also lets the TV sleep
+  while an error is shown.
+
 ## [0.26.1] — 2026-10-14
 
 ### Added
