@@ -218,3 +218,59 @@ func TestMasterPlaylistAvailableAudioGroups(t *testing.T) {
 		})
 	}
 }
+
+func inband() transcode.Layout {
+	l := full()
+	l.Captions = false
+	l.InbandCaptions = true
+	return l
+}
+
+func TestMasterPlaylistInbandCaptions(t *testing.T) {
+	got := transcode.MasterPlaylist(inband(), 1080, "?token=T", false)
+	cc := `#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="English CC",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,INSTREAM-ID="CC1"` + "\n"
+	if strings.Count(got, cc) != 1 {
+		t.Fatalf("want one CLOSED-CAPTIONS group:\n%s", got)
+	}
+	if strings.Contains(got, "TYPE=SUBTITLES") || strings.Contains(got, `SUBTITLES="subs"`) {
+		t.Fatalf("in-band captions must not add a WebVTT rendition:\n%s", got)
+	}
+	// Every variant (both audio groups, every rung) names the group, so a
+	// rung switch never loses captions.
+	variants := strings.Count(got, "#EXT-X-STREAM-INF:")
+	if variants != 6 || strings.Count(got, `,CLOSED-CAPTIONS="cc"`+"\n") != variants {
+		t.Fatalf("variants=%d, each must end with CLOSED-CAPTIONS=\"cc\":\n%s", variants, got)
+	}
+	// The group is declared before the first variant references it.
+	if strings.Index(got, cc) > strings.Index(got, "#EXT-X-STREAM-INF:") {
+		t.Fatalf("CLOSED-CAPTIONS declared after use:\n%s", got)
+	}
+}
+
+func TestMasterPlaylistInbandCaptionsIgnoredWithWebVTT(t *testing.T) {
+	l := full() // WebVTT
+	l.InbandCaptions = true
+	for _, ready := range []bool{true, false} {
+		if got := transcode.MasterPlaylist(l, 1080, "", ready); strings.Contains(got, "CLOSED-CAPTIONS") {
+			t.Fatalf("ready=%v: the WebVTT layout encodes with -a53cc 0, so CC1 is empty:\n%s", ready, got)
+		}
+	}
+}
+
+func TestMasterPlaylistNoCaptions(t *testing.T) {
+	l := inband()
+	l.InbandCaptions = false
+	if got := transcode.MasterPlaylist(l, 1080, "", false); strings.Contains(got, "CLOSED-CAPTIONS") || strings.Contains(got, "SUBTITLES") {
+		t.Fatalf("no captions declared when off:\n%s", got)
+	}
+}
+
+func TestSafeKeepsInbandCaptions(t *testing.T) {
+	s := inband().Safe()
+	if !s.InbandCaptions || s.Captions || !s.IsSafe() {
+		t.Fatalf("Safe()=%+v: in-band captions add nothing that can fail, so they stay", s)
+	}
+	if strings.Contains(full().Safe().VarStreamMap(), "sgroup") {
+		t.Fatal("Safe() must still drop the WebVTT rendition")
+	}
+}

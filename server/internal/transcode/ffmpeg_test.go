@@ -885,3 +885,40 @@ func TestBuildArgsLiveInputHardening(t *testing.T) {
 	}
 	mustContainSeq(t, vod, "-fflags", "+discardcorrupt+genpts", "-f", "concat", "-safe", "0", "-i", "/r/parts.txt")
 }
+
+func TestBuildArgsInbandCaptions(t *testing.T) {
+	for _, c := range []struct {
+		encoder string
+		backend transcode.Backend
+		a53     bool // -a53cc 1 pinned
+	}{
+		{"libx264", transcode.BackendSoftware, true},
+		{"h264_nvenc", transcode.BackendNVENC, true},
+		{"h264_vaapi", transcode.BackendVAAPI, false}, // -sei default includes a53_cc
+	} {
+		s := transcode.JobSpec{
+			Stdin: nonNilStdin(), OutDir: "/tmp/out",
+			D: transcode.Decision{VideoCodec: "h264", VideoEncoder: c.encoder, Backend: c.backend,
+				Profile: transcode.Profile{Name: "original", Height: 720, VideoKbps: 4000, AudioKbps: 160}},
+			Layout: transcode.Layout{
+				Rungs: transcode.Ladder(720), Audio: []transcode.AudioTrack{{Lang: "eng"}},
+				AudioKbps: 128, InbandCaptions: true, VideoCodec: "h264",
+			},
+		}
+		got := transcode.BuildArgs(s)
+		joined := strings.Join(got, " ")
+		// No second input, subtitle map or WebVTT encoder: nothing that can
+		// hold up the video during a caption gap.
+		for _, bad := range []string{"pipe\\:3", "subcc", "1:s:0", "webvtt", "sgroup"} {
+			if strings.Contains(joined, bad) {
+				t.Fatalf("%s: in-band captions must not add %q:\n%q", c.encoder, bad, got)
+			}
+		}
+		if n := strings.Count(joined, "-i "); n != 1 {
+			t.Fatalf("%s: inputs=%d want 1", c.encoder, n)
+		}
+		if has := flagValue(got, "-a53cc"); (has == "1") != c.a53 || has == "0" {
+			t.Fatalf("%s: -a53cc=%q want pinned=%v", c.encoder, has, c.a53)
+		}
+	}
+}
