@@ -24,6 +24,7 @@
                 <TextBlock x:Name="UserLabel" Style="{StaticResource BodyText}" FontSize="20" Foreground="{StaticResource BowtieMuted}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                <Button x:Name="GuideButton" Content="Guide" Style="{StaticResource TvButton}" Click="OnGuide" />
                 <Button x:Name="RefreshButton" Content="Refresh" Style="{StaticResource TvButton}" Click="OnRefresh" />
                 <Button x:Name="SignOutButton" Content="Sign out" Style="{StaticResource TvButton}" Click="OnSignOut" />
             </StackPanel>
@@ -45,7 +46,7 @@
                       IsItemClickEnabled="True"
                       ItemClick="OnChannelClick"
                       PreviewKeyDown="OnListKeyDown"
-                      XYFocusUp="{x:Bind RefreshButton}"
+                      XYFocusUp="{x:Bind GuideButton}"
                       TabIndex="0">
                 <ListView.ItemContainerStyle>
                     <Style TargetType="ListViewItem">
