@@ -39,7 +39,7 @@ jobs:
       run:
         working-directory: windows
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -62,13 +62,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - uses: microsoft/setup-msbuild@v2
+      - uses: microsoft/setup-msbuild@v3
 
       # Tags stamp their version (v0.11.0 → 0.11.0, package 0.11.0.0);
       # other builds are 0.0.<run number>.
@@ -125,7 +125,7 @@ jobs:
           $sig = Get-AuthenticodeSignature $bundle
           Write-Host "Signature: $($sig.Status) $($sig.StatusMessage)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bowtie-windows
           path: |
@@ -137,7 +137,7 @@ jobs:
 
       - name: Upload Store package
         if: ${{ hashFiles('windows/out/dist/*.msixupload') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bowtie-windows-store
           path: windows/out/dist/*.msixupload
