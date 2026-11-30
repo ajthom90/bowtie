@@ -7,6 +7,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Only you (or an admin) can stop your stream.** Any signed-in account
+  could stop, or keep alive, another person's stream by its viewer ID, and
+  the "all tuners in use" reply handed those IDs to every account. Stopping
+  or heartbeating a stream with a sign-in now requires that it's yours or
+  that you're an admin (others get 403), and non-admins no longer see other
+  viewers' IDs in that reply.
+
 ## [0.26.1] — 2026-10-14
 
 ### Added
