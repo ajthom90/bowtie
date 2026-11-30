@@ -74,6 +74,67 @@ public class BowtieClientTests
     }
 
     [Fact]
+    public async Task A_refresh_with_no_answer_keeps_the_sign_in()
+    {
+        var server = new FakeServer();
+        var (client, store) = TestClients.SignedIn(server);
+        server.Json("GET", "/api/v1/channels", "", 401);
+        server.On("POST", "/api/v1/auth/refresh", _ => throw new HttpRequestException("timed out"));
+        var ended = 0;
+        client.SessionEnded += (_, _) => ended++;
+
+        await Assert.ThrowsAsync<NetworkException>(() => client.ChannelsAsync());
+
+        Assert.Equal("r1", store.LoadRefreshToken());
+        Assert.NotNull(client.CurrentUser);
+        Assert.Equal(0, ended);
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(502)]
+    [InlineData(503)]
+    [InlineData(429)]
+    public async Task A_refresh_server_error_keeps_the_sign_in(int status)
+    {
+        var server = new FakeServer();
+        var (client, store) = TestClients.SignedIn(server);
+        server.Json("GET", "/api/v1/channels", "", 401);
+        server.Json("POST", "/api/v1/auth/refresh", "<html>Bad gateway</html>", status);
+        var ended = 0;
+        client.SessionEnded += (_, _) => ended++;
+
+        var e = await Assert.ThrowsAsync<ServerException>(() => client.ChannelsAsync());
+
+        Assert.Equal(status, e.Status);
+        Assert.Equal("r1", store.LoadRefreshToken());
+        Assert.Equal(0, ended);
+    }
+
+    [Fact]
+    public async Task Bootstrap_keeps_the_token_on_a_server_error()
+    {
+        var server = new FakeServer().Json("POST", "/api/v1/auth/refresh", "", 503);
+        var store = new InMemoryTokenStore("http://bowtie.test:8400", "r1");
+        var client = new BowtieClient(FakeServer.BaseUri, store, server.Client());
+
+        await Assert.ThrowsAsync<ServerException>(() => client.BootstrapFromStoredTokenAsync());
+        Assert.Equal("r1", store.LoadRefreshToken());
+    }
+
+    [Fact]
+    public async Task Bootstrap_clears_the_token_when_the_server_refuses_it()
+    {
+        var server = new FakeServer().Json("POST", "/api/v1/auth/refresh", """{"error":"invalid or expired refresh token"}""", 401);
+        var store = new InMemoryTokenStore("http://bowtie.test:8400", "r1");
+        var client = new BowtieClient(FakeServer.BaseUri, store, server.Client());
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() => client.BootstrapFromStoredTokenAsync());
+        Assert.Null(store.LoadRefreshToken());
+        Assert.Equal("http://bowtie.test:8400", store.LoadServer());
+    }
+
+    [Fact]
     public async Task A_refused_refresh_clears_the_token_keeps_the_server_and_raises_SessionEnded()
     {
         var server = new FakeServer();

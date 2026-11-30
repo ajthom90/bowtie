@@ -1,7 +1,8 @@
 ' App root: phase routing per A2.
 ' registry server? no → Connect. Server, no refresh → Login (once ApiTask is ready).
 ' Refresh present → Checking (enqueue doRefresh; NEVER straight to Home).
-' Refresh ok → Home. Refresh fail → Login (server kept).
+' Refresh ok → Home. Server refused the token (401) → Login (server kept).
+' No answer / 5xx → Offline (token kept): Try again, or Change server.
 ' Home → Settings / Recordings / Player; Settings change-server → Connect; sign-out → Login.
 ' Home's Continue watching → Recordings, playing that recording → Home.
 ' A3: phase changes never orphan a live viewer (PlayerScene teardown on hide).
@@ -23,6 +24,10 @@ sub init()
     m.recordingsScene = m.top.findNode("recordingsScene")
     m.playerScene = m.top.findNode("playerScene")
     m.checkingSpinner = m.top.findNode("checkingSpinner")
+    m.offlineGroup = m.top.findNode("offlineGroup")
+    m.offlineButtons = m.top.findNode("offlineButtons")
+    m.offlineButtons.buttons = ["Try again", "Change server"]
+    m.offlineButtons.observeField("buttonSelected", "onOfflineButton")
 
     m.phase = "connect"
     m.bootRefreshId = "boot-refresh"
@@ -120,10 +125,32 @@ sub onApiResponse()
     if resp.id = m.bootRefreshId
         if resp.ok = true
             showHome()
-        else
-            ' Refresh fail → Login (server kept).
+        else if isRefusal(resp)
+            ' The server refused the token → Login (server kept).
             setPhase("login")
+        else
+            ' No answer / 5xx: the token is kept, so don't ask for a sign-in.
+            setPhase("offline")
         end if
+    end if
+end sub
+
+function isRefusal(resp as object) as boolean
+    if resp.error = invalid or resp.error.code = invalid then return false
+    return resp.error.code = 401
+end function
+
+sub onOfflineButton()
+    if m.phase <> "offline" then return
+    if m.offlineButtons.buttonSelected = 0
+        ' Try again: back to Checking and re-run the boot refresh.
+        setPhase("checking")
+        enqueueBootRefresh()
+    else
+        ' Change server: the same as Login's (clears the saved sign-in).
+        bowtie.registry.clearAll()
+        m.serverUrl = ""
+        setPhase("connect")
     end if
 end sub
 
@@ -272,6 +299,7 @@ sub setPhase(phase as string)
     m.phase = phase
 
     m.checkingGroup.visible = false
+    m.offlineGroup.visible = false
     m.connectScene.visible = false
     m.loginScene.visible = false
     m.homeScene.visible = false
@@ -300,6 +328,10 @@ sub setPhase(phase as string)
         if m.checkingSpinner <> invalid
             m.checkingSpinner.control = "start"
         end if
+    else if phase = "offline"
+        m.offlineGroup.visible = true
+        m.offlineButtons.focusButton = 0
+        m.offlineButtons.setFocus(true)
     else if phase = "home"
         m.homeScene.visible = true
         m.homeScene.setFocus(true)
