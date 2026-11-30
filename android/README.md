@@ -43,7 +43,7 @@ Debug APKs:
 - Phone: `app/build/outputs/apk/debug/app-debug.apk`
 - Fire TV: `tv/build/outputs/apk/debug/tv-debug.apk`
 
-Release APKs (local, uses debug key unless `BOWTIE_KEYSTORE_*` env vars are set):
+Release APKs (local, uses debug key unless `BOWTIE_KEYSTORE_*` env vars are set; with `BOWTIE_VERSION` set, as in CI releases, a missing keystore is an error instead):
 
 ```bash
 ./gradlew :app:assembleRelease :tv:assembleRelease

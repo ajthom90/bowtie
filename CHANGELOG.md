@@ -19,6 +19,19 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Change password in the web app** (Account → Change password), with an
   8-character minimum and a confirmation field. This browser stays signed in.
 
+### Fixed
+
+- **Android: live TV stops when you leave the app.** Pressing Home on Fire TV
+  or Android TV, locking the phone, or switching apps without Picture in
+  Picture left the channel playing in the background and kept a tuner busy
+  until Android closed the app. Live TV now stops and frees the tuner, and
+  the same channel starts again when you come back. Picture in Picture on
+  phones keeps playing as before.
+- **Android: Bowtie pauses for calls and other apps' audio.** Live TV and
+  recordings now take audio focus, so they no longer play over a phone call
+  or another app's music.
+- Series rules for news, talk and other shows without episode data now record every airing instead of only the first.
+
 ### Security
 
 - **Safer TV quick sign-in approval.** The approve screen now shows the
@@ -26,7 +39,6 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   someone sent you, and warns again when the TV is on a different network
   than the approving browser. An approved TV appears in the device list
   under its own name, so a wrongly approved one can be signed out.
-
 - **Changing a password signs out the account's other devices.** Changing
   your own password, or an admin resetting it, now ends every session of
   that account, including access tokens already handed out. The device you

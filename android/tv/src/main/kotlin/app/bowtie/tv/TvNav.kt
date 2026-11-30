@@ -40,6 +40,7 @@ import app.bowtie.tv.ui.SettingsScreen
 import app.bowtie.tv.ui.TvPlayerScreen
 import app.bowtie.tv.ui.TvRecordingPlayerScreen
 import app.bowtie.tv.ui.TvRecordingsScreen
+import app.bowtie.tv.ui.UnreachableScreen
 import okhttp3.HttpUrl
 
 /** In-app routes once [AppViewModel.Phase.Ready]. */
@@ -85,6 +86,9 @@ fun TvRoot(
                     color = BowtieColors.dim,
                 )
             }
+        }
+        is AppViewModel.Phase.Unreachable -> {
+            UnreachableScreen(appViewModel = appViewModel, modifier = modifier)
         }
         is AppViewModel.Phase.Login -> {
             LoginScreen(appViewModel = appViewModel, modifier = modifier)
