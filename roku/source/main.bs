@@ -29,6 +29,16 @@ sub Main(args as object)
     scene = screen.CreateScene(sceneName)
     screen.show()
 
+    ' Deep links (certification 5.1 / 5.2): launch args now, roInput events
+    ' while running; AppScene parses them (source/lib/DeepLink.bs).
+    if sceneName = "AppScene"
+        if args <> invalid and args.contentId <> invalid
+            scene.deepLinkArgs = { contentId: args.contentId, mediaType: args.mediaType }
+        end if
+        input = CreateObject("roInput")
+        if input <> invalid then input.setMessagePort(m.port)
+    end if
+
     ' Memory Monitor (Roku certification, OS 15.1+): ask for low-memory
     ' warnings so the firmware knows the app listens for them.
     memoryMonitor = CreateObject("roAppMemoryMonitor")
@@ -42,6 +52,13 @@ sub Main(args as object)
         msgType = type(msg)
         if msgType = "roSGScreenEvent"
             if msg.isScreenClosed() then return
+        else if msgType = "roInputEvent"
+            if msg.isInput()
+                info = msg.getInfo()
+                if info <> invalid and info.contentId <> invalid
+                    scene.deepLinkArgs = { contentId: info.contentId, mediaType: info.mediaType }
+                end if
+            end if
         else if msgType = "roAppMemoryNotificationEvent"
             ' Nothing large is cached on this thread; note it for the debug log.
             print "[Bowtie] low memory warning"

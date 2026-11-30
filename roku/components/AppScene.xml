@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <component name="AppScene" extends="Scene">
+    <interface>
+        <!-- Deep link args from main.bs: launch args or an roInput event's
+             info ({contentId, mediaType}); see source/lib/DeepLink.bs. -->
+        <field id="deepLinkArgs" type="assocarray" alwaysNotify="true" />
+    </interface>
     <script type="text/brightscript" uri="AppScene.bs" />
     <children>
         <Rectangle

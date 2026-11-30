@@ -61,6 +61,13 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   dialogs. The manifest moves to RSG 1.3, adds the full-HD focus icon and the
   current HD icon size, and asks for low-memory warnings. The subtitle now
   reads "Live TV from your own antenna".
+- **Roku: deep links.** Launching the app, or sending it a link while it
+  runs, with `mediaType=live` and a channel id starts that channel; an
+  episode, movie or special with a recording id plays that recording from
+  where you left off; a series or season opens Recordings. Links wait for
+  sign-in. A channel that isn't there or is busy, or a recording that isn't
+  ready or is blocked by parental controls, leaves the app on Home. Needed
+  for Roku Streaming Store certification.
 - **Roku: store builds leave out developer tools.** The self-test scene and
   the Info-key debug overlay are only in development builds
   (`npm run package:dev`, used by `npm run deploy`).

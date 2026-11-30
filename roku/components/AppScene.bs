@@ -12,6 +12,7 @@
 
 import "pkg:/source/lib/Registry.bs"
 import "pkg:/source/lib/LaunchBeacons.bs"
+import "pkg:/source/lib/DeepLink.bs"
 
 sub init()
     m.top.backgroundURI = ""
@@ -38,6 +39,9 @@ sub init()
     ' Certification launch beacons (bowtie.beacons): Connect and Login are
     ' sign-in dialogs; AppLaunchComplete once Home first settles.
     m.beacons = bowtie.beacons.newState()
+    ' A deep link waiting for sign-in (bowtie.deepLink.parse result).
+    m.pendingLink = invalid
+    m.top.observeField("deepLinkArgs", "onDeepLinkArgs")
     m.bootRefreshId = "boot-refresh"
     m.serverUrl = ""
     m.pairTask = invalid
@@ -316,6 +320,7 @@ sub showHome()
         m.settingsScene.serverUrl = server
     end if
     setPhase("home")
+    deliverDeepLink()
 end sub
 
 sub startPairing()
@@ -404,4 +409,23 @@ sub signalBeacons(names as object)
     for each name in names
         m.top.signalBeacon(name)
     end for
+end sub
+
+' Deep links (certification 5.1 / 5.2), at launch or while running. Before
+' sign-in the link waits (showHome delivers it); otherwise Home takes it,
+' leaving the player, Recordings or Settings first, and plays it directly.
+sub onDeepLinkArgs()
+    link = bowtie.deepLink.parse(m.top.deepLinkArgs)
+    if link = invalid then return
+    m.pendingLink = link
+    deliverDeepLink()
+end sub
+
+sub deliverDeepLink()
+    if m.pendingLink = invalid then return
+    if m.phase = "connect" or m.phase = "login" or m.phase = "checking" then return
+    link = m.pendingLink
+    m.pendingLink = invalid
+    if m.phase <> "home" then setPhase("home")
+    m.homeScene.deepLink = link
 end sub

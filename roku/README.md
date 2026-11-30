@@ -70,6 +70,26 @@ the store build sets `bs_const=DEV_TOOLS=false`, leaves `SelfTestScene` and
 
 (`supports_input_launch=1` is set in the channel manifest.)
 
+## Deep links
+
+Launch args and `roInput` events with `contentId` + `mediaType` (Roku
+certification 5.1 / 5.2) go to AppScene, which follows them once signed in
+(logic: `source/lib/DeepLink.bs`):
+
+| mediaType | contentId | Result |
+|-----------|-----------|--------|
+| `live` | channel id | That channel in the player |
+| `episode`, `movie`, `shortFormVideo`, `tvSpecial`, `special` | recording id | That recording from its saved position |
+| `series`, `season` | rule id | Recordings |
+
+Anything this server can't play (unknown channel, all tuners busy, a
+recording not ready or blocked by parental controls) stays on Home. Try it:
+
+```bash
+curl -d '' "http://<roku-ip>:8060/launch/dev?contentId=<channel id>&mediaType=live"
+curl -d '' "http://<roku-ip>:8060/input?contentId=<recording id>&mediaType=episode"
+```
+
 ## Set up from a phone
 
 Connect opens on a QR (left) with **Scan with your phone to set up this TV**
