@@ -142,6 +142,53 @@ func TestAdminRouteUsesCurrentRole(t *testing.T) {
 	}
 }
 
+// An access token tied to a session stops when that session is signed out.
+func TestSessionTokenStopsWhenSessionDeleted(t *testing.T) {
+	a, s := openTestAuth(t)
+	id, err := s.CreateUser(store.User{Username: "sam", PasswordHash: "hash", Role: "viewer", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := s.UserByID(id)
+	now := time.Now().UTC()
+	_, sid, err := a.NewSession(id, auth.DeviceInfo{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withSid, _ := a.NewSessionAccessToken(u, sid, now)
+	noSid, _ := a.NewAccessToken(u, now)
+	h := auth.RequireUser(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _ := auth.ClaimsFrom(r.Context())
+		if c.SessionID != sid && c.SessionID != "" {
+			t.Errorf("claims sid = %q", c.SessionID)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(tok string) int {
+		req := httptest.NewRequest("GET", "/x", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	if c := call(withSid); c != http.StatusOK {
+		t.Fatalf("live session: %d", c)
+	}
+	if ok, err := s.DeleteSession(id, sid); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	if c := call(withSid); c != http.StatusUnauthorized {
+		t.Fatalf("deleted session: %d, want 401", c)
+	}
+	if _, err := a.Authenticate(withSid, now); err == nil {
+		t.Fatal("Authenticate accepted a signed-out session")
+	}
+	// Tokens from before sessions were tracked carry no sid and still work.
+	if c := call(noSid); c != http.StatusOK {
+		t.Fatalf("no-sid token: %d", c)
+	}
+}
+
 // Authenticate applies the same current-row checks as RequireUser.
 func TestAuthenticateChecksCurrentUser(t *testing.T) {
 	a, s := openTestAuth(t)

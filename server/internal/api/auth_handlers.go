@@ -41,15 +41,16 @@ func userToJSON(u store.User) userJSON {
 	}
 }
 
-func (s *Server) issueTokens(w http.ResponseWriter, u store.User, now time.Time) {
-	access, err := s.deps.Auth.NewAccessToken(u, now)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to issue access token")
-		return
-	}
-	refresh, err := s.deps.Auth.NewRefreshToken(u.ID, now)
+// issueTokens signs in a new device session for u and writes the token pair.
+func (s *Server) issueTokens(w http.ResponseWriter, u store.User, dev auth.DeviceInfo, now time.Time) {
+	refresh, sid, err := s.deps.Auth.NewSession(u.ID, dev, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to issue refresh token")
+		return
+	}
+	access, err := s.deps.Auth.NewSessionAccessToken(u, sid, now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue access token")
 		return
 	}
 	writeJSON(w, http.StatusOK, tokenPairJSON{
@@ -74,6 +75,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		// DeviceName optionally names this device in the user's list of
+		// signed-in devices; by default it is named after its user agent.
+		DeviceName string `json:"deviceName"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -118,7 +122,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logins.reset(userKey)
-	s.issueTokens(w, u, time.Now().UTC())
+	s.issueTokens(w, u, deviceInfo(r, req.DeviceName), time.Now().UTC())
 }
 
 func writeTooManyLogins(w http.ResponseWriter, wait time.Duration) {
@@ -145,12 +149,15 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, newRaw, err := s.deps.Auth.Rotate(req.RefreshToken, time.Now().UTC())
+	now := time.Now().UTC()
+	dev := deviceInfo(r, "")
+	rot, err := s.deps.Auth.RotateSession(req.RefreshToken, now, dev)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
 		return
 	}
-	access, err := s.deps.Auth.NewAccessToken(u, time.Now().UTC())
+	u, newRaw := rot.User, rot.NewRaw
+	access, err := s.deps.Auth.NewSessionAccessToken(u, rot.SessionID, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to issue access token")
 		return
@@ -239,6 +246,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to hash password")
 		return
 	}
+	// The new session keeps this device's name in the device list.
+	name := s.sessionName(u.ID, claims.SessionID)
 	// UpdatePassword also ends every session of this user, this one included.
 	if err := s.deps.Store.UpdatePassword(u.ID, hash); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update password")
@@ -252,5 +261,5 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
-	s.issueTokens(w, u, time.Now().UTC())
+	s.issueTokens(w, u, deviceInfo(r, name), time.Now().UTC())
 }

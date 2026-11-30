@@ -191,3 +191,32 @@ func TestRefreshReuseWindowEndsOnRevoke(t *testing.T) {
 		t.Fatal("old token signed back in after sign-out")
 	}
 }
+
+// A refresh keeps the session (id, name, start) and the reuse window
+// returns the same session.
+func TestRotateSessionKeepsSession(t *testing.T) {
+	a, s := openTestAuth(t)
+	u := seedUser(t, s)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	raw, sid, err := a.NewSession(u.ID, auth.DeviceInfo{Name: "Den TV", UserAgent: "ua1", IP: "10.0.0.1"}, now)
+	if err != nil || sid == "" {
+		t.Fatalf("NewSession: %q %v", sid, err)
+	}
+	r1, err := a.RotateSession(raw, now.Add(time.Hour), auth.DeviceInfo{UserAgent: "ua2", IP: "10.0.0.2"})
+	if err != nil || r1.SessionID != sid {
+		t.Fatalf("rotate: %+v %v", r1, err)
+	}
+	r2, err := a.RotateSession(raw, now.Add(time.Hour+5*time.Second), auth.DeviceInfo{})
+	if err != nil || r2.SessionID != sid || r2.NewRaw != r1.NewRaw {
+		t.Fatalf("reuse: %+v %v", r2, err)
+	}
+	list, err := s.ListSessions(u.ID, now.Add(time.Hour))
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	x := list[0]
+	if x.ID != sid || x.DeviceName != "Den TV" || x.UserAgent != "ua2" || x.IP != "10.0.0.2" ||
+		!x.CreatedAt.Equal(now) || !x.LastUsedAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("session = %+v", x)
+	}
+}

@@ -32,3 +32,34 @@ export function isLinkPath(pathname: string): boolean {
 export function deviceLabel(name: string): string {
   return name.trim() || 'a TV'
 }
+
+/** How long ago the TV asked: "just now", "40 seconds ago", "3 minutes ago". */
+export function requestAgeText(ageSeconds: number | undefined): string {
+  if (ageSeconds === undefined || !Number.isFinite(ageSeconds)) return ''
+  const s = Math.max(0, Math.round(ageSeconds))
+  if (s < 10) return 'just now'
+  if (s < 60) return `${s} seconds ago`
+  const m = Math.floor(s / 60)
+  return m === 1 ? '1 minute ago' : `${m} minutes ago`
+}
+
+/** "Asked from 203.0.113.9, 2 minutes ago." — facts the TV can't fake. */
+export function requestFacts(lookup: { requestIp?: string; ageSeconds?: number }): string {
+  const ip = lookup.requestIp?.trim()
+  const age = requestAgeText(lookup.ageSeconds)
+  if (ip && age) return `Asked from ${ip}, ${age}.`
+  if (ip) return `Asked from ${ip}.`
+  if (age) return `Asked ${age}.`
+  return ''
+}
+
+/** Always shown on the approve screen: the device's name is its own claim. */
+export const APPROVE_WARNING =
+  'Only approve a code that is on a TV in front of you right now. Never approve a code someone sent you; it would give them your account.'
+
+/** Extra caution when the TV asked from another address than this browser. */
+export function differentNetworkWarning(lookup: { sameIp?: boolean }): string | null {
+  return lookup.sameIp === false
+    ? 'This request came from a different network than this browser. That can be normal on mobile data, but if you didn’t just start signing in on your own TV, cancel.'
+    : null
+}

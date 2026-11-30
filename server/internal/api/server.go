@@ -113,6 +113,9 @@ func (s *Server) mountAPI(mux *http.ServeMux) []string {
 
 	handle("GET /api/v1/me", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleMe)))
 	handle("POST /api/v1/me/password", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleChangePassword)))
+	handle("GET /api/v1/me/sessions", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleListMySessions)))
+	handle("DELETE /api/v1/me/sessions/{id}", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleDeleteMySession)))
+	handle("POST /api/v1/me/sessions/sign-out-others", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleSignOutOthers)))
 	handle("PUT /api/v1/me/favorites/{channelId}", auth.RequireUser(s.deps.Auth)(s.handleSetFavorite(true)))
 	handle("DELETE /api/v1/me/favorites/{channelId}", auth.RequireUser(s.deps.Auth)(s.handleSetFavorite(false)))
 	handle("GET /api/v1/recording-rules", auth.RequireUser(s.deps.Auth)(http.HandlerFunc(s.handleListRules)))
