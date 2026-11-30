@@ -170,6 +170,33 @@ public sealed record GuideChannel
     public string LogoUrl { get; set; } = "";
     public IReadOnlyList<GuideProgram> Programs { get; set; } = Array.Empty<GuideProgram>();
     public bool? Favorite { get; set; }
+    /// <summary>As <see cref="Channel.Watchable"/>; null from older servers.</summary>
+    public bool? Watchable { get; set; }
+
+    /// <summary>A missing <see cref="Watchable"/> (older servers) counts as watchable.</summary>
+    [JsonIgnore]
+    public bool IsWatchable => Watchable != false;
+}
+
+/// <summary>A note from the scheduler (e.g. this uses every tuner).</summary>
+public sealed record ScheduleWarning
+{
+    public string Code { get; set; } = "";
+    public string Message { get; set; } = "";
+}
+
+/// <summary>201 from POST /recordings: the recording, and any warnings.</summary>
+public sealed record ScheduledRecording
+{
+    public Recording Recording { get; set; } = new();
+    public IReadOnlyList<ScheduleWarning> Warnings { get; set; } = Array.Empty<ScheduleWarning>();
+}
+
+/// <summary>201 from POST /recording-rules: the rule, and how many airings it scheduled now.</summary>
+public sealed record CreatedRecordingRule
+{
+    public RecordingRule Rule { get; set; } = new();
+    public int Scheduled { get; set; }
 }
 
 /// <summary>What this device can decode; sent with every session create.</summary>
@@ -314,6 +341,16 @@ internal sealed record CreateSessionRequest(long ChannelId, ClientCaps Caps);
 
 internal sealed record PositionRequest(int PositionSec);
 
+internal sealed record ScheduleRecordingRequest(
+    long ChannelId,
+    DateTimeOffset ProgramStart,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Force = false);
+
+internal sealed record CreateRuleRequest(
+    long ChannelId,
+    DateTimeOffset ProgramStart);
+
+
 internal sealed record ProtectRequest([property: JsonPropertyName("protected")] bool IsProtected);
 
 internal sealed record ErrorBody
@@ -368,6 +405,10 @@ internal sealed record RecordingConflictBody
 [JsonSerializable(typeof(DeviceTokenRequest))]
 [JsonSerializable(typeof(CreateSessionRequest))]
 [JsonSerializable(typeof(PositionRequest))]
+[JsonSerializable(typeof(ScheduleRecordingRequest))]
+[JsonSerializable(typeof(CreateRuleRequest))]
+[JsonSerializable(typeof(ScheduledRecording))]
+[JsonSerializable(typeof(CreatedRecordingRule))]
 [JsonSerializable(typeof(ProtectRequest))]
 [JsonSerializable(typeof(ErrorBody))]
 [JsonSerializable(typeof(HeartbeatBody))]

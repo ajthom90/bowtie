@@ -2,7 +2,9 @@
 
 BrighterScript SceneGraph channel for the Bowtie viewer:
 
-**Connect → Login → Channel rail → Live play**, plus **Recordings** (DVR)
+**Connect → Login → Channel rail → Live play**, plus a **Guide** (channels
+down, time across, with Watch now / Record / Record series on any program)
+and **Recordings** (DVR)
 
 Single `ApiTask` owns all HTTP and tokens (auth actor). Pure logic
 (`AuthState`, `GuideLogic`, `Caps`, request builders/parsers) is exercised

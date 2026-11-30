@@ -49,6 +49,31 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: |
+            Too many failed sign-ins from this client (20 in 15 minutes) or
+            for this username (10 in 15 minutes). Retry-After gives the
+            seconds to wait.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: |
+            Too many sign-ins are being checked at once. Retry-After gives
+            the seconds to wait.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/auth/refresh:
     post:
       summary: Rotate a refresh token and issue a new token pair
@@ -1995,6 +2020,10 @@ paths:
           type: string
     delete:
       summary: Stop a viewer (Bearer JWT or valid stream token)
+      description: |
+        A stream token must be the viewer's own. A Bearer JWT must belong to
+        the user who started the viewer, or to an admin; anyone else gets
+        403. Stopping a viewer that no longer exists is a 204.
       operationId: deleteSession
       tags: [stream]
       parameters:
@@ -2009,6 +2038,8 @@ paths:
           description: Viewer stopped (idempotent)
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/sessions/{viewerId}/heartbeat:
     parameters:
       - name: viewerId
@@ -2022,7 +2053,8 @@ paths:
         Touches the viewer's last-seen timestamp so the reaper does not drop
         idle clients (viewerIdleTimeout is 90s). Clients SHOULD send the stream
         token (query param) rather than Bearer — the stream token never rotates
-        mid-session and avoids racing access-token refresh. Auth mirrors DELETE.
+        mid-session and avoids racing access-token refresh. Auth mirrors DELETE:
+        a Bearer JWT must be the viewer owner's or an admin's (else 403).
       operationId: heartbeatSession
       tags: [stream]
       parameters:
@@ -2079,6 +2111,8 @@ paths:
           description: Viewer touched (no `signal=1`)
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/sessions/{viewerId}/timeline:
@@ -2408,6 +2442,7 @@ components:
         newPassword:
           type: string
           format: password
+          minLength: 8
     TokenResponse:
       type: object
       required: [accessToken, refreshToken, user]
@@ -2427,6 +2462,7 @@ components:
         password:
           type: string
           format: password
+          minLength: 8
         role:
           type: string
           enum: [admin, viewer]
@@ -2482,6 +2518,7 @@ components:
         password:
           type: string
           format: password
+          minLength: 8
           description: If set, replaces the user's password
         allowedChannelIds:
           type: array
@@ -3363,7 +3400,8 @@ components:
       required: [error, sessions]
       description: |
         Returned when no tuner is free. For non-admin callers, `sessions`
-        includes only sessions on enabled channels; admins see all sessions.
+        includes only sessions on enabled channels, and each viewer's `id` is
+        empty (names only); admins see all sessions with viewer IDs.
       properties:
         error:
           type: string

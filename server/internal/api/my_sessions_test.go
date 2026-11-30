@@ -21,7 +21,7 @@ const (
 	uaIPhone    = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
 )
 
-func loginAs(t *testing.T, h http.Handler, username, password, ua, deviceName string) loginResp {
+func loginDevice(t *testing.T, h http.Handler, username, password, ua, deviceName string) loginResp {
 	t.Helper()
 	body := map[string]string{"username": username, "password": password}
 	if deviceName != "" {
@@ -60,9 +60,9 @@ func TestMySessionsListShowsDevicesAndCurrent(t *testing.T) {
 	h, st, _ := testAPI(t)
 	seedUser(t, st, "alice", "pw", "viewer")
 	seedUser(t, st, "bob", "pw", "viewer")
-	mac := loginAs(t, h, "alice", "pw", uaChromeMac, "")
-	phone := loginAs(t, h, "alice", "pw", uaIPhone, "Alice's phone")
-	loginAs(t, h, "bob", "pw", uaChromeMac, "") // not Alice's
+	mac := loginDevice(t, h, "alice", "pw", uaChromeMac, "")
+	phone := loginDevice(t, h, "alice", "pw", uaIPhone, "Alice's phone")
+	loginDevice(t, h, "bob", "pw", uaChromeMac, "") // not Alice's
 
 	list := listSessions(t, h, mac.AccessToken)
 	if len(list) != 2 {
@@ -103,9 +103,9 @@ func TestDeleteMySessionSignsThatDeviceOutAtOnce(t *testing.T) {
 	h, st, _ := testAPI(t)
 	seedUser(t, st, "alice", "pw", "viewer")
 	seedUser(t, st, "bob", "pw", "viewer")
-	mac := loginAs(t, h, "alice", "pw", uaChromeMac, "")
-	tv := loginAs(t, h, "alice", "pw", "Roku/DVP-14.0", "Den TV")
-	bob := loginAs(t, h, "bob", "pw", uaChromeMac, "")
+	mac := loginDevice(t, h, "alice", "pw", uaChromeMac, "")
+	tv := loginDevice(t, h, "alice", "pw", "Roku/DVP-14.0", "Den TV")
+	bob := loginDevice(t, h, "bob", "pw", uaChromeMac, "")
 
 	var tvID string
 	for _, s := range listSessions(t, h, mac.AccessToken) {
@@ -146,10 +146,10 @@ func TestSignOutOthersKeepsCaller(t *testing.T) {
 	h, st, _ := testAPI(t)
 	seedUser(t, st, "alice", "pw", "admin")
 	seedUser(t, st, "bob", "pw", "viewer")
-	mac := loginAs(t, h, "alice", "pw", uaChromeMac, "")
-	phone := loginAs(t, h, "alice", "pw", uaIPhone, "")
-	tv := loginAs(t, h, "alice", "pw", "Roku/DVP-14.0", "Living Room TV")
-	bob := loginAs(t, h, "bob", "pw", uaChromeMac, "")
+	mac := loginDevice(t, h, "alice", "pw", uaChromeMac, "")
+	phone := loginDevice(t, h, "alice", "pw", uaIPhone, "")
+	tv := loginDevice(t, h, "alice", "pw", "Roku/DVP-14.0", "Living Room TV")
+	bob := loginDevice(t, h, "bob", "pw", uaChromeMac, "")
 
 	rr := doJSON(t, h, "POST", "/api/v1/me/sessions/sign-out-others", nil, bearer(mac.AccessToken))
 	if rr.Code != http.StatusOK {
@@ -182,8 +182,8 @@ func TestSignOutOthersKeepsCaller(t *testing.T) {
 func TestChangePasswordKeepsDeviceName(t *testing.T) {
 	h, st, _ := testAPI(t)
 	seedUser(t, st, "alice", "oldpw", "viewer")
-	me := loginAs(t, h, "alice", "oldpw", uaIPhone, "Alice's phone")
-	other := loginAs(t, h, "alice", "oldpw", uaChromeMac, "")
+	me := loginDevice(t, h, "alice", "oldpw", uaIPhone, "Alice's phone")
+	other := loginDevice(t, h, "alice", "oldpw", uaChromeMac, "")
 
 	rr := doJSON(t, h, "POST", "/api/v1/me/password",
 		map[string]string{"currentPassword": "oldpw", "newPassword": "newpw-123"}, map[string]string{
@@ -203,7 +203,7 @@ func TestChangePasswordKeepsDeviceName(t *testing.T) {
 func TestDeviceLookupShowsRequester(t *testing.T) {
 	h, st, _ := testAPI(t)
 	seedUser(t, st, "alice", "pw", "viewer")
-	me := loginAs(t, h, "alice", "pw", uaChromeMac, "")
+	me := loginDevice(t, h, "alice", "pw", uaChromeMac, "")
 
 	rr := doJSON(t, h, "POST", "/api/v1/auth/device", map[string]string{"deviceName": "  Living   Room TV "}, nil)
 	if rr.Code != http.StatusOK {

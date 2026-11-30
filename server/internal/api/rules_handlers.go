@@ -168,6 +168,7 @@ func (s *Server) handlePatchRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only the person who set it up (or an admin) can edit this rule")
 		return
 	}
+	limitBody(r)
 	defer func() { _ = r.Body.Close() }()
 	dec := json.NewDecoder(r.Body)
 	var fields map[string]json.RawMessage

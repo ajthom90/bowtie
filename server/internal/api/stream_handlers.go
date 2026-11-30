@@ -57,7 +57,8 @@ type StreamController interface {
 	// .m3u8) from the session timeline (PDT, discontinuities); false when
 	// the viewer has no session.
 	RetimePlaylist(viewerID, playlist string, raw []byte) ([]byte, bool)
-	// ViewerOwner is the viewer's user ID; false when the viewer has no session.
+	// ViewerOwner is the user ID that started the viewer; false when the
+	// viewer doesn't exist.
 	ViewerOwner(viewerID string) (int64, bool)
 	// TimelineOf is the viewer's window on the wall clock (the observer's
 	// snapshot); false when the viewer has no session.
@@ -181,6 +182,15 @@ func (s *Server) writeStartError(w http.ResponseWriter, err error, user store.Us
 				}
 			}
 			sessions = kept
+			// Other people's viewer IDs are what stop and heartbeat act
+			// on, so only admins get them; viewers see names only.
+			for i := range sessions {
+				vs := make([]stream.ViewerInfo, len(sessions[i].Viewers))
+				for j, v := range sessions[i].Viewers {
+					vs[j] = stream.ViewerInfo{Username: v.Username, LastSeen: v.LastSeen}
+				}
+				sessions[i].Viewers = vs
+			}
 		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
 			"error":      "all tuners in use",
@@ -477,8 +487,16 @@ func (s *Server) handleSegment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	viewerID := r.PathValue("viewerId")
-	if !s.authorizeViewerRequest(viewerID, r) {
+	switch s.authorizeViewerRequest(viewerID, r) {
+	case viewerUnauthorized:
 		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	case viewerForbidden:
+		writeError(w, http.StatusForbidden, "not your session")
+		return
+	case viewerUnknown:
+		// Already gone: DELETE stays idempotent.
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if s.deps.Streams != nil {
@@ -489,15 +507,20 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	viewerID := r.PathValue("viewerId")
-	if !s.authorizeViewerRequest(viewerID, r) {
+	access := s.authorizeViewerRequest(viewerID, r)
+	switch access {
+	case viewerUnauthorized:
 		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	case viewerForbidden:
+		writeError(w, http.StatusForbidden, "not your session")
 		return
 	}
 	if s.deps.Streams == nil {
 		writeError(w, http.StatusServiceUnavailable, "streaming not available")
 		return
 	}
-	if !s.deps.Streams.Touch(viewerID) {
+	if access == viewerUnknown || !s.deps.Streams.Touch(viewerID) {
 		s.viewerGone(w, viewerID)
 		return
 	}
@@ -572,21 +595,49 @@ func (s *Server) viewerSignal(ctx context.Context, viewerID string) (signalSampl
 	return s.signal.read(ctx, dev, ch)
 }
 
-// authorizeViewerRequest accepts a valid Bearer JWT or a stream token matching viewerID.
-// Shared by DELETE session and POST heartbeat (auth failure → 401).
-func (s *Server) authorizeViewerRequest(viewerID string, r *http.Request) bool {
-	if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
-		raw := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		if raw != "" && s.deps.Auth != nil {
-			if _, err := s.deps.Auth.ParseAccessToken(raw, time.Now().UTC()); err == nil {
-				return true
-			}
-		}
-	}
+// viewerAccess is the outcome of authorizeViewerRequest.
+type viewerAccess int
+
+const (
+	viewerUnauthorized viewerAccess = iota // no valid Bearer JWT or stream token (401)
+	viewerForbidden                        // valid Bearer JWT, another user's viewer (403)
+	viewerUnknown                          // valid Bearer JWT, no such viewer
+	viewerAuthorized
+)
+
+// authorizeViewerRequest is the auth shared by DELETE session and POST
+// heartbeat. A stream token is bound to its viewer, so a valid one for
+// viewerID is enough. A Bearer JWT must belong to the user who started the
+// viewer, or to an admin: any signed-in account could otherwise stop or keep
+// alive someone else's stream.
+func (s *Server) authorizeViewerRequest(viewerID string, r *http.Request) viewerAccess {
 	if err := s.verifyStreamAccess(viewerID, r); err == nil {
-		return true
+		return viewerAuthorized
 	}
-	return false
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer ") || s.deps.Auth == nil {
+		return viewerUnauthorized
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+	if raw == "" {
+		return viewerUnauthorized
+	}
+	claims, err := s.deps.Auth.Authenticate(raw, time.Now().UTC())
+	if err != nil {
+		return viewerUnauthorized
+	}
+	if s.deps.Streams == nil {
+		return viewerAuthorized
+	}
+	owner, ok := s.deps.Streams.ViewerOwner(viewerID)
+	switch {
+	case !ok:
+		return viewerUnknown
+	case owner == claims.UserID, claims.Role == "admin":
+		return viewerAuthorized
+	default:
+		return viewerForbidden
+	}
 }
 
 func (s *Server) verifyStreamAccess(viewerID string, r *http.Request) error {

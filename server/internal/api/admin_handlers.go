@@ -60,6 +60,10 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "username and password required")
 		return
 	}
+	if err := auth.ValidateNewPassword(req.Password); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if req.Role != "admin" && req.Role != "viewer" {
 		writeError(w, http.StatusBadRequest, "role must be admin or viewer")
 		return
@@ -133,6 +137,12 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, limitRangeMsg)
 		return
 	}
+	if req.Password != nil {
+		if err := auth.ValidateNewPassword(*req.Password); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 
 	roleChanged := false
 	if req.Role != nil {
@@ -182,10 +192,6 @@ func (s *Server) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Password != nil {
-		if *req.Password == "" {
-			writeError(w, http.StatusBadRequest, "password must not be empty")
-			return
-		}
 		hash, err := auth.HashPassword(*req.Password)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to hash password")

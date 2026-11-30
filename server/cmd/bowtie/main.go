@@ -184,7 +184,7 @@ func run(ctx context.Context, cfg config.Config) (addr string, shutdown func(), 
 	}
 	dvrSvc := dvr.New(dvr.Deps{
 		Store:  st,
-		Source: dvr.IngestSource{Ingest: ingest, StreamURL: tuners.StreamURL},
+		Source: dvr.IngestSource{Ingest: ingest, StreamURL: tuners.StreamURL, Reclaim: streamMgr.ReclaimIdleTuners},
 		Converter: dvr.FFmpegConverter{FFmpegPath: cfg.FFmpegPath, Decide: func() (transcode.Decision, error) {
 			encoder := cfg.Encoder
 			if t, err := settingsProv.Transcode(); err == nil {
@@ -233,7 +233,7 @@ func run(ctx context.Context, cfg config.Config) (addr string, shutdown func(), 
 	}
 	actualAddr := ln.Addr().String()
 
-	srv := &http.Server{Handler: mux}
+	srv := newHTTPServer(mux)
 
 	serveErr := make(chan error, 1)
 	go func() {
@@ -403,4 +403,17 @@ func commercialDetector(cfg config.Config) dvr.Detector {
 	}
 	log.Printf("commercial detection: using %s", path)
 	return dvr.ComskipDetector{Path: path, INI: cfg.ComskipINI, DataDir: cfg.DataDir}
+}
+
+// newHTTPServer wraps h with timeouts that close connections which trickle
+// their headers or sit idle. There is no WriteTimeout or overall
+// ReadTimeout: live streams, recordings and backups are long responses, and
+// the API caps JSON request bodies by size.
+func newHTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+	}
 }

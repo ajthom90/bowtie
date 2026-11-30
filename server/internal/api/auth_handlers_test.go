@@ -240,7 +240,7 @@ func TestPasswordChange(t *testing.T) {
 	// Wrong current password → 403
 	rr = doJSON(t, h, "POST", "/api/v1/me/password", map[string]string{
 		"currentPassword": "nope",
-		"newPassword":     "newpass",
+		"newPassword":     "newpass123",
 	}, map[string]string{
 		"Authorization": "Bearer " + tok.AccessToken,
 	})
@@ -261,7 +261,7 @@ func TestPasswordChange(t *testing.T) {
 	// Correct current password → 200 with a fresh pair for this device.
 	rr = doJSON(t, h, "POST", "/api/v1/me/password", map[string]string{
 		"currentPassword": "oldpass",
-		"newPassword":     "newpass",
+		"newPassword":     "newpass123",
 	}, map[string]string{
 		"Authorization": "Bearer " + tok.AccessToken,
 	})
@@ -306,7 +306,7 @@ func TestPasswordChange(t *testing.T) {
 	// Login with new password works.
 	rr = doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
 		"username": "alice",
-		"password": "newpass",
+		"password": "newpass123",
 	}, nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("login with new password: %d %s", rr.Code, rr.Body.String())

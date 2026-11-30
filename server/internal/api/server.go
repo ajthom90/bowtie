@@ -62,13 +62,14 @@ type NotificationSender interface {
 type Server struct {
 	deps    Deps
 	devices *deviceAuths   // quick sign-in (device_auth.go)
+	logins  *loginLimiter  // failed-login throttle (login_limit.go)
 	iptv    *iptvViewers   // IPTV feed viewers per account (iptv_handlers.go)
 	signal  *signalMonitor // tuner reception for the players' weak-signal note (signal.go)
 }
 
 // New builds the API handler (stdlib ServeMux with Go 1.22 method patterns).
 func New(deps Deps) http.Handler {
-	s := &Server{deps: deps, devices: newDeviceAuths(), iptv: &iptvViewers{}, signal: newSignalMonitor(deps.SignalFetch, nil)}
+	s := &Server{deps: deps, devices: newDeviceAuths(), logins: newLoginLimiter(), iptv: &iptvViewers{}, signal: newSignalMonitor(deps.SignalFetch, nil)}
 	mux := http.NewServeMux()
 	s.mountAPI(mux)
 	// Short APK download links for sideloading (docs/install/android.md).
@@ -209,7 +210,18 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// maxJSONBody caps every JSON request body. The largest real request (a
+// user or settings update) is a few KiB; without a cap, an anonymous client
+// can stream gigabytes into one string field at /auth/login.
+const maxJSONBody = 1 << 20
+
+// limitBody caps r.Body at maxJSONBody.
+func limitBody(r *http.Request) {
+	r.Body = http.MaxBytesReader(nil, r.Body, maxJSONBody)
+}
+
 func decodeJSON(r *http.Request, dst any) error {
+	limitBody(r)
 	defer func() { _ = r.Body.Close() }()
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()

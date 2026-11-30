@@ -45,14 +45,14 @@ func TestAdminPasswordResetEndsSessions(t *testing.T) {
 	adm := login(t, h, "root", "rootpw")
 	bobTok := login(t, h, "bob", "oldpw")
 
-	pw := "newpw"
+	pw := "newpass12"
 	rr := doJSON(t, h, "PATCH", "/api/v1/admin/users/"+strconv.FormatInt(bob.ID, 10),
 		map[string]any{"password": pw}, bearer(adm.AccessToken))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin reset: %d %s", rr.Code, rr.Body.String())
 	}
 	assertSignedOut(t, h, "after admin password reset", bobTok)
-	login(t, h, "bob", "newpw")
+	login(t, h, "bob", "newpass12")
 
 	// The admin who did the reset is unaffected.
 	if rr := doJSON(t, h, "GET", "/api/v1/me", nil, bearer(adm.AccessToken)); rr.Code != http.StatusOK {
