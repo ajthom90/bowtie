@@ -188,3 +188,20 @@ func TestCommercialDetectorOff(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPServerTimeouts(t *testing.T) {
+	srv := newHTTPServer(http.NewServeMux())
+	if srv.ReadHeaderTimeout <= 0 || srv.ReadHeaderTimeout > 30*time.Second {
+		t.Errorf("ReadHeaderTimeout = %v, want set and short", srv.ReadHeaderTimeout)
+	}
+	if srv.IdleTimeout <= 0 {
+		t.Errorf("IdleTimeout = %v, want set", srv.IdleTimeout)
+	}
+	if srv.MaxHeaderBytes <= 0 || srv.MaxHeaderBytes > 1<<20 {
+		t.Errorf("MaxHeaderBytes = %d, want set below the 1 MiB default", srv.MaxHeaderBytes)
+	}
+	// Streams, recordings and backups are long responses.
+	if srv.WriteTimeout != 0 || srv.ReadTimeout != 0 {
+		t.Errorf("WriteTimeout/ReadTimeout = %v/%v, want 0", srv.WriteTimeout, srv.ReadTimeout)
+	}
+}

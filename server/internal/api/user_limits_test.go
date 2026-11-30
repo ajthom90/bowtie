@@ -27,7 +27,7 @@ func TestAdminUserLimitsCreatePatch(t *testing.T) {
 	authH := map[string]string{"Authorization": "Bearer " + tok.AccessToken}
 
 	rr := doJSON(t, h, "POST", "/api/v1/admin/users", map[string]any{
-		"username": "friend", "password": "pw", "role": "viewer",
+		"username": "friend", "password": "friendpw1", "role": "viewer",
 		"maxStreams": 2, "maxTuners": 1,
 	}, authH)
 	if rr.Code != http.StatusCreated {
@@ -61,7 +61,7 @@ func TestAdminUserLimitsCreatePatch(t *testing.T) {
 
 	// /me reports the account's own limits.
 	ftok := decodeLogin(t, doJSON(t, h, "POST", "/api/v1/auth/login", map[string]string{
-		"username": "friend", "password": "pw",
+		"username": "friend", "password": "friendpw1",
 	}, nil))
 	rr = doJSON(t, h, "GET", "/api/v1/me", nil, map[string]string{"Authorization": "Bearer " + ftok.AccessToken})
 	var me limitsJSON

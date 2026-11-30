@@ -7,6 +7,17 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- **Server: sign-in can no longer be used to overload the server.** After
+  20 failed sign-ins from one address, or 10 for one username, within 15
+  minutes, sign-in answers "too many attempts" until the window passes.
+  Only a few password checks run at once, unknown usernames take as long
+  to reject as wrong passwords, JSON request bodies are capped at 1 MiB,
+  and connections that send headers slowly or sit idle are closed.
+- **Server: new passwords must be at least 8 characters.** Existing
+  shorter passwords still sign in.
+
 ## [0.26.1] — 2026-10-14
 
 ### Added

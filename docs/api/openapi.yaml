@@ -49,6 +49,31 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: |
+            Too many failed sign-ins from this client (20 in 15 minutes) or
+            for this username (10 in 15 minutes). Retry-After gives the
+            seconds to wait.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: |
+            Too many sign-ins are being checked at once. Retry-After gives
+            the seconds to wait.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/auth/refresh:
     post:
       summary: Rotate a refresh token and issue a new token pair
@@ -2277,6 +2302,7 @@ components:
         newPassword:
           type: string
           format: password
+          minLength: 8
     TokenResponse:
       type: object
       required: [accessToken, refreshToken, user]
@@ -2296,6 +2322,7 @@ components:
         password:
           type: string
           format: password
+          minLength: 8
         role:
           type: string
           enum: [admin, viewer]
@@ -2351,6 +2378,7 @@ components:
         password:
           type: string
           format: password
+          minLength: 8
           description: If set, replaces the user's password
         allowedChannelIds:
           type: array
