@@ -936,7 +936,7 @@ class PlayerViewModelTest {
         heartbeatResponse = 404 to """{"error":"viewer not found"}"""
         advanceTimeBy(PlayerViewModel.HEARTBEAT_INTERVAL_MS)
         // The beat goes out on IO: wait until the 404 has led to a new session before beats get 204.
-        advanceDebounceAndPump(debounceMs = 0) { sessionCreates().size >= 2 }
+        advanceDebounceAndPump { sessionCreates().size >= 2 }
         heartbeatResponse = 204 to ""
         advanceDebounceAndPump {
             (vm.state.value as? PlayerViewModel.State.Playing)?.s?.viewerId == "viewer-2"
