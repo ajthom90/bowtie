@@ -32,7 +32,7 @@ import app.bowtie.tv.BowtieDimens
 import app.bowtie.tv.BowtieType
 import kotlinx.coroutines.launch
 
-private const val PASSWORD_CHANGED = "Password changed."
+private const val PASSWORD_CHANGED = "Password changed. Your other devices are signed out."
 
 @Composable
 fun SettingsScreen(

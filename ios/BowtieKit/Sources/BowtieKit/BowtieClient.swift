@@ -196,14 +196,26 @@ public actor BowtieClient {
         clearSession(keepServer: true)
     }
 
+    /// Change the signed-in user's password. The server ends every session of
+    /// the account and replies with a fresh token pair for this device, which
+    /// is applied so this device stays signed in. (Older servers reply 204 and
+    /// keep existing sessions; nothing to apply then.)
     public func changePassword(current: String, new: String) async throws {
-        _ = try await sendRaw(
+        let body = try await sendRaw(
             path: "/api/v1/me/password",
             method: "POST",
             body: ChangePasswordBody(currentPassword: current, newPassword: new),
             authorize: true,
             retryOn401: true
         )
+        guard !body.isEmpty else { return }
+        let pair: TokenPair
+        do {
+            pair = try decoder.decode(TokenPair.self, from: body)
+        } catch {
+            throw BowtieError.badResponse("decode failed: \(error.localizedDescription)")
+        }
+        applyTokens(pair)
     }
 
     public func channels() async throws -> [Channel] {

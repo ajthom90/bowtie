@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -18,6 +20,11 @@ func ClaimsFrom(ctx context.Context) (Claims, bool) {
 
 // RequireUser validates a Bearer access JWT and injects Claims into the request context.
 // Missing/invalid tokens yield 401 {"error":"..."}.
+//
+// The token is checked against the user's current row: a deleted user, or a
+// token issued before the user's sessions were revoked (password or role
+// change), is rejected. Username and Role in the injected Claims come from
+// the database, not the token, so a demotion takes effect at once.
 func RequireUser(a *Auth) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,13 +38,28 @@ func RequireUser(a *Auth) func(http.Handler) http.Handler {
 				writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}
+			u, err := a.Store.UserByID(claims.UserID)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
+					return
+				}
+				writeJSONError(w, http.StatusInternalServerError, "user lookup failed")
+				return
+			}
+			if u.TokenVersion != claims.TokenVersion {
+				writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
+				return
+			}
+			claims.Username, claims.Role = u.Username, u.Role
 			ctx := context.WithValue(r.Context(), claimsContextKey{}, claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
 
-// RequireAdmin wraps RequireUser and rejects non-admin roles with 403.
+// RequireAdmin wraps RequireUser and rejects non-admin roles with 403. The
+// role checked is the user's current role from the database.
 func RequireAdmin(a *Auth) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return RequireUser(a)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

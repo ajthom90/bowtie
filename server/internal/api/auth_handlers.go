@@ -190,9 +190,18 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to hash password")
 		return
 	}
+	// UpdatePassword also ends every session of this user, this one included.
 	if err := s.deps.Store.UpdatePassword(u.ID, hash); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update password")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	// Keep the device that made the change signed in: hand it a fresh pair,
+	// the same shape as login. Older clients that ignore the body are signed
+	// out on their next request and sign in again with the new password.
+	u, err = s.deps.Store.UserByID(u.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	s.issueTokens(w, u, time.Now().UTC())
 }
