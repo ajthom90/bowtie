@@ -137,12 +137,14 @@ test('home: re-checks every 30 s while shown and keeps focus on the same channel
 // ── Plain-words errors ──────────────────────────────────────────────────────
 
 test('player: no error codes or raw messages on screen (they go to the log)', () => {
-    for (const sig of ['sub handleVideoError(', 'sub startBoundedRetry(', 'sub startPlayback(']) {
+    for (const sig of ['sub handleVideoError(', 'sub startBoundedRetry(', 'sub startPlayback(', 'sub restartOrFail(']) {
         const b = body(player, sig);
         assert.doesNotMatch(b, /showFailed\([^)]*errorCode=/, sig);
         assert.doesNotMatch(b, /showFailed\([^)]*"Missing playlist URL"/, sig);
     }
-    assert.match(body(player, 'sub startBoundedRetry('), /showFailed\(bowtie\.client\.streamStoppedText\(\), ""\)/);
+    // Out of retries: a new session (restartOrFail), and only then the plain error.
+    assert.match(body(player, 'sub startBoundedRetry('), /restartOrFail\(\)/);
+    assert.match(body(player, 'sub restartOrFail('), /showFailed\(bowtie\.client\.streamStoppedText\(\), ""\)/);
     assert.match(body(player, 'sub startBoundedRetry('), /print "\[player\]/);
     assert.match(body(player, 'sub handleCreateError('), /bowtie\.client\.viewerMessage\(err, PLAYBACK_FAILED\)/);
     assert.doesNotMatch(player, /PLAYBACK_AUTH_FAILED/);

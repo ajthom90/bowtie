@@ -1,0 +1,91 @@
+' "Still watching?" and automatic recovery rules for the live player. Pure:
+' the clock is injected (whole epoch seconds), so tests pass plain numbers.
+' The same numbers are used by every Bowtie app (web idleModel.ts /
+' recoveryModel.ts, Android IdleWatch.kt, Apple IdleWatch.swift, Windows
+' IdleWatch.cs).
+'
+' Idle: paused for 15 minutes, or playing for 4 hours, with no remote press →
+' "Still watching?". No answer within 60 s → stop the stream and free the
+' tuner. Any press (OK on the prompt) starts the clock over.
+'
+' Recovery: after the bounded in-place retries (1/2/4 s) run out, or the
+' server ends the stream, open a new session up to maxRestarts() times. A
+' quiet spell of resetSec() with no failure refills that budget.
+
+namespace bowtie.idle
+
+    function pausedPromptSec() as integer
+        return 15 * 60
+    end function
+
+    function playingPromptSec() as integer
+        return 4 * 60 * 60
+    end function
+
+    function graceSec() as integer
+        return 60
+    end function
+
+    ' When the prompt shows. pausedSinceSec = 0 while playing.
+    function promptAt(lastActivitySec as integer, pausedSinceSec as integer) as integer
+        if pausedSinceSec > 0
+            since = pausedSinceSec
+            if lastActivitySec > since then since = lastActivitySec
+            return since + bowtie.idle.pausedPromptSec()
+        end if
+        return lastActivitySec + bowtie.idle.playingPromptSec()
+    end function
+
+    ' { kind: "active" | "prompt" | "stop", remaining: seconds until stop (prompt only) }
+    function state(atSec as integer, lastActivitySec as integer, pausedSinceSec as integer) as object
+        at = bowtie.idle.promptAt(lastActivitySec, pausedSinceSec)
+        if atSec < at then return { kind: "active", remaining: 0 }
+        stopAt = at + bowtie.idle.graceSec()
+        if atSec < stopAt then return { kind: "prompt", remaining: stopAt - atSec }
+        return { kind: "stop", remaining: 0 }
+    end function
+
+    function promptText(remaining as integer) as string
+        return "Still watching? Press OK to keep watching. Stopping in " + remaining.toStr() + " s to free the tuner."
+    end function
+
+    function stoppedTitle() as string
+        return "Stopped to free the tuner"
+    end function
+
+    function stoppedDetail() as string
+        return "Nobody seemed to be watching, so playback stopped and the tuner is free for others."
+    end function
+
+    ' ── Recovery budget ──────────────────────────────────────────────────
+
+    function maxRestarts() as integer
+        return 2
+    end function
+
+    function resetSec() as integer
+        return 60
+    end function
+
+    function newRecovery() as object
+        return { restarts: 0, lastFailure: 0 }
+    end function
+
+    ' A failure the in-place retries can't fix: true → open a new session;
+    ' false → give up (show the error and free the tuner).
+    function allowRestart(rec as object, atSec as integer) as boolean
+        if rec.lastFailure > 0 and atSec - rec.lastFailure >= bowtie.idle.resetSec() then rec.restarts = 0
+        rec.lastFailure = atSec
+        if rec.restarts < bowtie.idle.maxRestarts()
+            rec.restarts = rec.restarts + 1
+            return true
+        end if
+        return false
+    end function
+
+    sub resetRecovery(rec as object)
+        rec.restarts = 0
+        rec.lastFailure = 0
+    end sub
+
+end namespace

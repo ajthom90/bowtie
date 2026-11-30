@@ -283,5 +283,7 @@
         <Timer id="liveTimer" duration="1" repeat="true" />
         <!-- Slow start: "Starting…" becomes a note after 5 s (duration set in init) -->
         <Timer id="slowStartTimer" duration="5" repeat="false" />
+        <!-- "Still watching?" clock (bowtie.idle) while a session is open -->
+        <Timer id="idleTimer" duration="1" repeat="true" />
     </children>
 </component>
