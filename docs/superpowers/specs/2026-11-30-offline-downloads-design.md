@@ -1,6 +1,7 @@
 # Offline downloads of recordings: design
 
-Date: 2026-11-30. Status: phase 1 shipped (#89); phase 2 (Android) in progress.
+Date: 2026-11-30. Status: phases 1 (#89) and 2 (#113) shipped; phase 3 (iPhone and iPad) in
+progress. The Mac app is left for later.
 
 ## Goal
 

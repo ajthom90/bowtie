@@ -226,3 +226,59 @@ public struct RecordingPlayback: Codable, Equatable, Sendable {
         self.durationSec = durationSec
     }
 }
+
+/// `POST /recordings/{id}/download`: the offline copy's state. Ask again
+/// until `state` is `ready`; then `url` (server-relative, token-signed for
+/// 12 h, no bearer) is the MP4.
+public struct RecordingDownload: Codable, Equatable, Sendable {
+    public static let preparing = "preparing"
+    public static let ready = "ready"
+    public static let failed = "failed"
+
+    public let state: String
+    /// 0…1 while preparing.
+    public let progress: Double
+    public let url: String
+    public let sizeBytes: Int64
+    public let fileName: String
+    public let durationSec: Int
+    public let positionSec: Int
+    /// Why preparing failed.
+    public let error: String
+
+    public init(
+        state: String,
+        progress: Double = 0,
+        url: String = "",
+        sizeBytes: Int64 = 0,
+        fileName: String = "",
+        durationSec: Int = 0,
+        positionSec: Int = 0,
+        error: String = ""
+    ) {
+        self.state = state
+        self.progress = progress
+        self.url = url
+        self.sizeBytes = sizeBytes
+        self.fileName = fileName
+        self.durationSec = durationSec
+        self.positionSec = positionSec
+        self.error = error
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case state, progress, url, sizeBytes, fileName, durationSec, positionSec, error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(String.self, forKey: .state)
+        progress = try c.decodeIfPresent(Double.self, forKey: .progress) ?? 0
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes) ?? 0
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName) ?? ""
+        durationSec = try c.decodeIfPresent(Int.self, forKey: .durationSec) ?? 0
+        positionSec = try c.decodeIfPresent(Int.self, forKey: .positionSec) ?? 0
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+}
