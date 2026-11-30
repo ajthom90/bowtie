@@ -316,14 +316,14 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-hide_banner", "-loglevel", "warning", "-nostats",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]yadif=0:-1:0,scale=-2:480[v0]",
+				"-filter_complex", "[0:v]"+clampV+",yadif=0:-1:0,scale=-2:480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "libx264", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
 				"-g", "120", "-force_key_frames", "expr:gte(t,n_forced*4)",
 				"-preset", "veryfast",
 				"-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "96k",
-				"-filter:a:0", "aresample=async=1:min_hard_comp=0.02:first_pts=0",
+				"-filter:a:0", liveAudio,
 				"-f", "hls", "-hls_time", "4", "-hls_list_size", "30",
 				"-hls_flags", "delete_segments+temp_file+omit_endlist+program_date_time",
 				"-hls_segment_type", "mpegts",
@@ -346,14 +346,14 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-hide_banner", "-loglevel", "warning", "-nostats",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]yadif=0:-1:0,scale=-2:480[v0]",
+				"-filter_complex", "[0:v]"+clampV+",yadif=0:-1:0,scale=-2:480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_videotoolbox", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
 				"-g", "120", "-force_key_frames", "expr:gte(t,n_forced*4)",
 				"-realtime", "1", "-a53cc", "0",
 				"-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "96k",
-				"-filter:a:0", "aresample=async=1:min_hard_comp=0.02:first_pts=0",
+				"-filter:a:0", liveAudio,
 				"-f", "hls", "-hls_time", "4", "-hls_list_size", "30",
 				"-hls_flags", "delete_segments+temp_file+omit_endlist+program_date_time",
 				"-hls_segment_type", "mpegts",
@@ -377,14 +377,14 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-init_hw_device", "qsv=hw", "-hwaccel", "qsv", "-hwaccel_output_format", "qsv", "-c:v", "mpeg2_qsv",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]vpp_qsv=deinterlace=2:w=trunc(iw*480/ih/2)*2:h=480[v0]",
+				"-filter_complex", "[0:v]"+clampV+",vpp_qsv=deinterlace=2:w=trunc(iw*480/ih/2)*2:h=480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_qsv", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
 				"-g", "120", "-force_key_frames", "expr:gte(t,n_forced*4)",
 				"-preset", "veryfast",
 				"-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "96k",
-				"-filter:a:0", "aresample=async=1:min_hard_comp=0.02:first_pts=0",
+				"-filter:a:0", liveAudio,
 				"-f", "hls", "-hls_time", "4", "-hls_list_size", "30",
 				"-hls_flags", "delete_segments+temp_file+omit_endlist+program_date_time",
 				"-hls_segment_type", "mpegts",
@@ -408,13 +408,13 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-init_hw_device", "vaapi=va:/dev/dri/renderD128", "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]deinterlace_vaapi=rate=frame,scale_vaapi=w=-2:h=720[v0]",
+				"-filter_complex", "[0:v]"+clampV+",deinterlace_vaapi=rate=frame,scale_vaapi=w=-2:h=720[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_vaapi", "-profile:v", "high",
 				"-b:v:0", "2500k", "-maxrate:v:0", "3000k", "-bufsize:v:0", "5000k",
 				"-g", "120", "-force_key_frames", "expr:gte(t,n_forced*4)",
 				"-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "128k",
-				"-filter:a:0", "aresample=async=1:min_hard_comp=0.02:first_pts=0",
+				"-filter:a:0", liveAudio,
 				"-f", "hls", "-hls_time", "4", "-hls_list_size", "30",
 				"-hls_flags", "delete_segments+temp_file+omit_endlist+program_date_time",
 				"-hls_segment_type", "mpegts",
@@ -438,14 +438,14 @@ func TestBuildArgsStdinPipeAcrossBackends(t *testing.T) {
 				"-hwaccel", "cuda", "-hwaccel_output_format", "cuda",
 				"-thread_queue_size", "1024", "-probesize", "20M",
 				"-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err", "-i", "pipe:0",
-				"-filter_complex", "[0:v]yadif_cuda=0:-1:0,scale_cuda=-2:480[v0]",
+				"-filter_complex", "[0:v]"+clampV+",yadif_cuda=0:-1:0,scale_cuda=-2:480[v0]",
 				"-map", "[v0]", "-map", "0:a:0",
 				"-c:v", "h264_nvenc", "-profile:v", "high",
 				"-b:v:0", "1500k", "-maxrate:v:0", "1800k", "-bufsize:v:0", "3000k",
 				"-g", "120", "-force_key_frames", "expr:gte(t,n_forced*4)",
 				"-preset", "p4",
 				"-c:a:0", "aac", "-ac:a:0", "2", "-b:a:0", "96k",
-				"-filter:a:0", "aresample=async=1:min_hard_comp=0.02:first_pts=0",
+				"-filter:a:0", liveAudio,
 				"-f", "hls", "-hls_time", "4", "-hls_list_size", "30",
 				"-hls_flags", "delete_segments+temp_file+omit_endlist+program_date_time",
 				"-hls_segment_type", "mpegts",
@@ -721,9 +721,9 @@ func TestBuildArgsLadderQSVWithAudioAndCaptions(t *testing.T) {
 	}
 	got := transcode.BuildArgs(s)
 	mustContainSeq(t, got, "-thread_queue_size", "1024", "-data_field", "first", "-f", "lavfi", "-i",
-		"movie='pipe\\:3':format_opts='probesize=20M'[out0+subcc]")
+		"movie='pipe\\:3':format_opts='probesize=20M',"+clampV+"[out0+subcc]")
 	mustContainSeq(t, got, "-filter_complex",
-		"[0:v]vpp_qsv=deinterlace=2,split=3[s0][s1][s2];"+
+		"[0:v]"+clampV+",vpp_qsv=deinterlace=2,split=3[s0][s1][s2];"+
 			"[s0]vpp_qsv=w=trunc(iw*720/ih/2)*2:h=720[v0];"+
 			"[s1]vpp_qsv=w=trunc(iw*480/ih/2)*2:h=480[v1];"+
 			"[s2]vpp_qsv=w=trunc(iw*360/ih/2)*2:h=360[v2]")
@@ -799,7 +799,50 @@ func TestBuildArgsVOD(t *testing.T) {
 	}
 }
 
-const liveAudio = "aresample=async=1:min_hard_comp=0.02:first_pts=0"
+// clampV and clampA are the live timestamp clamp (see liveVideoClamp in
+// ffmpeg.go): a step backwards or over 0.5 s forwards is closed to one frame,
+// and the offset it leaves is kept in st()/ld() variable 0 for later frames.
+const (
+	clampExpr = `'if(eq(N\,0)\,PTS\,if(gt(PTS-PREV_INPTS\,0)*lte(PTS-PREV_INPTS\,0.5/TB)\,` +
+		`st(1\,PTS-PREV_INPTS)\;PTS+ld(0)\,st(0\,PREV_OUTPTS+max(ld(1)\,1)-PTS)\;PTS+ld(0)))'`
+	clampV    = "setpts=" + clampExpr
+	clampA    = "asetpts=" + clampExpr
+	liveAudio = clampA + ",aresample=async=1:min_hard_comp=0.02:first_pts=0"
+)
+
+// Every live output gets the clamp: both video layouts, the caption input,
+// AAC, and the AC-3 re-encode. URL and VOD inputs don't.
+func TestBuildArgsLiveClampEveryLayout(t *testing.T) {
+	d := transcode.Decision{VideoCodec: "h264", VideoEncoder: "libx264", Backend: transcode.BackendSoftware,
+		Profile: transcode.Profile{Name: "original", Height: 1080, VideoKbps: 8000, AudioKbps: 160}}
+	ladder := transcode.JobSpec{Stdin: nonNilStdin(), OutDir: "/tmp/out", D: d, Layout: transcode.Layout{
+		Rungs:     transcode.Ladder(720),
+		Audio:     []transcode.AudioTrack{{Lang: "eng", AC3: true}},
+		AudioKbps: 128, Captions: true, AC3Copy: true, VideoCodec: "h264",
+	}}
+	one := transcode.JobSpec{Stdin: nonNilStdin(), OutDir: "/tmp/out", D: d, Layout: transcode.Layout{
+		Audio: []transcode.AudioTrack{{Lang: "eng"}}, Captions: true, VideoCodec: "h264",
+	}}
+	for name, s := range map[string]transcode.JobSpec{"ladder": ladder, "one rung": one} {
+		got := transcode.BuildArgs(s)
+		if g := flagValue(got, "-filter_complex"); !strings.HasPrefix(g, "[0:v]"+clampV+",") {
+			t.Errorf("%s: video graph %q does not start with the clamp", name, g)
+		}
+		mustContainSeq(t, got, "-data_field", "first", "-f", "lavfi", "-i",
+			"movie='pipe\\:3':format_opts='probesize=20M',"+clampV+"[out0+subcc]")
+		mustContainSeq(t, got, "-filter:a:0", liveAudio)
+	}
+	mustContainSeq(t, transcode.BuildArgs(ladder), "-c:a:1", "ac3", "-ac:a:1", "6", "-b:a:1", "384k", "-filter:a:1", liveAudio)
+	url := ladder
+	url.Stdin, url.InputURL, url.Layout.Captions = nil, "http://hdhr/auto/v7.1", false
+	vod := url
+	vod.VOD, vod.InputURL = true, "/tmp/list.txt"
+	for name, s := range map[string]transcode.JobSpec{"url": url, "vod": vod} {
+		if a := strings.Join(transcode.BuildArgs(s), " "); strings.Contains(a, "PREV_OUTPTS") {
+			t.Errorf("%s input got the live clamp: %s", name, a)
+		}
+	}
+}
 
 // The live pipe is hardened; URL and VOD (concat) inputs keep their flags.
 func TestBuildArgsLiveInputHardening(t *testing.T) {

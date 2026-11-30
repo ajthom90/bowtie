@@ -50,6 +50,46 @@ const DefaultHLSListSize = 30
 // overlaps, so audio stays on the video's timestamps.
 const liveAudioFilter = "aresample=async=1:min_hard_comp=0.02:first_pts=0"
 
+// liveVideoClamp and liveAudioClamp take timestamp steps out of the live
+// input: a corrupt PES timestamp, an ad splice, a dropout. FFmpeg would
+// otherwise fill a forward step with duplicated frames (one bad PTS of +9 s
+// froze the picture for 9 s and grew the timeline by as much) and keep a
+// dropout as a replayed frozen picture. A frame whose timestamp moves
+// backwards or more than 0.5 s forwards from the one before is placed one
+// frame duration after the previous output frame instead, and every later
+// frame keeps that new offset, so:
+//   - a single bad timestamp (a spike out and back) costs nothing: both edges
+//     are steps, and the offset returns to where it was;
+//   - a splice or dropout is closed, in every stream alike, because each
+//     stream sees the same step: no lip-sync drift;
+//   - gaps under 0.5 s (packets lost to noise) are kept as they are.
+// Every live output gets the clamp at the same point: the video graph, the
+// caption decoder's graph (cue times follow the video), AAC and the AC-3
+// re-encode. The expression keeps its state in st()/ld() variables, which
+// persist between frames: 0 is the offset, 1 the last normal frame step.
+// Chosen over -dts_delta_threshold, which re-bases ad splices and never
+// reaches the caption input, and over a stateless clip of each step, which
+// shifted the video against the audio by up to 0.5 s per bad timestamp
+// (stream resilience plan, Task 6). setpts only rewrites timestamps, so it
+// runs on hardware frames too. Works on FFmpeg 5.1 and later.
+var (
+	liveVideoClamp = tsClamp("setpts")
+	liveAudioClamp = tsClamp("asetpts")
+)
+
+// tsClamp is the clamp expression for filter f (setpts or asetpts), escaped
+// for a filtergraph.
+func tsClamp(f string) string {
+	const maxStep = "0.5"
+	d := "PTS-PREV_INPTS"
+	expr := "if(eq(N,0),PTS," +
+		"if(gt(" + d + ",0)*lte(" + d + "," + maxStep + "/TB)," +
+		"st(1," + d + ");PTS+ld(0)," +
+		"st(0,PREV_OUTPTS+max(ld(1),1)-PTS);PTS+ld(0)))"
+	expr = strings.NewReplacer(",", "\\,", ";", "\\;").Replace(expr)
+	return f + "='" + expr + "'"
+}
+
 // liveInputArgs harden the live pipe (dirty ATSC transport streams): genpts
 // fills missing timestamps, ignore_err keeps decoding past damaged frames,
 // the larger probe still finds every PMT stream when the first seconds are
@@ -97,14 +137,23 @@ func BuildArgs(s JobSpec) []string {
 		// Same TS again on fd 3, decoded in software only for CEA-608.
 		// Field 1 carries CC1; "auto" can lock onto field 2 (XDS/program info).
 		// Live-only: fd 3 exists only with Stdin; VOD layouts never set Captions.
+		// The same clamp as the video, so cue times follow it.
+		cc := "movie='pipe\\:3':format_opts='probesize=20M'"
+		if s.Stdin != nil {
+			cc += "," + liveVideoClamp
+		}
 		args = append(args, "-thread_queue_size", "1024", "-data_field", "first", "-f", "lavfi", "-i",
-			"movie='pipe\\:3':format_opts='probesize=20M'[out0+subcc]")
+			cc+"[out0+subcc]")
 	}
 	rungs := l.Rungs
 	if len(rungs) == 0 {
 		rungs = []Rung{{Height: s.D.Profile.Height, VideoKbps: s.D.Profile.VideoKbps}}
 	}
-	args = append(args, "-filter_complex", videoGraph(s.D.Backend, rungs))
+	pre := ""
+	if s.Stdin != nil {
+		pre = liveVideoClamp
+	}
+	args = append(args, "-filter_complex", videoGraph(s.D.Backend, rungs, pre))
 	for i := range rungs {
 		args = append(args, "-map", fmt.Sprintf("[v%d]", i))
 	}
@@ -165,7 +214,7 @@ func BuildArgs(s JobSpec) []string {
 			fmt.Sprintf("-b:a:%d", n), fmt.Sprintf("%dk", akbps),
 		)
 		if s.Stdin != nil {
-			args = append(args, fmt.Sprintf("-filter:a:%d", n), liveAudioFilter)
+			args = append(args, fmt.Sprintf("-filter:a:%d", n), liveAudioClamp+","+liveAudioFilter)
 		}
 		n++
 	}
@@ -178,7 +227,7 @@ func BuildArgs(s JobSpec) []string {
 			args = append(args, fmt.Sprintf("-c:a:%d", n), "ac3",
 				fmt.Sprintf("-ac:a:%d", n), strconv.Itoa(ac3GroupChannels),
 				fmt.Sprintf("-b:a:%d", n), "384k",
-				fmt.Sprintf("-filter:a:%d", n), liveAudioFilter)
+				fmt.Sprintf("-filter:a:%d", n), liveAudioClamp+","+liveAudioFilter)
 		} else {
 			args = append(args, fmt.Sprintf("-c:a:%d", n), "copy")
 		}
@@ -249,14 +298,19 @@ func inputHWAccel(b Backend) []string {
 }
 
 // videoGraph decodes/deinterlaces once and scales each rung; labels [v0]….
-// One rung keeps the single filter chain proven in production.
-func videoGraph(b Backend, rungs []Rung) string {
+// One rung keeps the single filter chain proven in production. pre, when
+// set, is the first filter on [0:v] (the live timestamp clamp).
+func videoGraph(b Backend, rungs []Rung, pre string) string {
 	deint, scale := filterParts(b)
+	head := "[0:v]"
+	if pre != "" {
+		head += pre + ","
+	}
 	if len(rungs) == 1 {
-		return fmt.Sprintf("[0:v]%s[v0]", singleChain(b, deint, scale(rungs[0].Height)))
+		return fmt.Sprintf("%s%s[v0]", head, singleChain(b, deint, scale(rungs[0].Height)))
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "[0:v]%s,split=%d", deint, len(rungs))
+	fmt.Fprintf(&sb, "%s%s,split=%d", head, deint, len(rungs))
 	for i := range rungs {
 		fmt.Fprintf(&sb, "[s%d]", i)
 	}
