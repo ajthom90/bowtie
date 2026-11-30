@@ -1,7 +1,7 @@
 title=Bowtie
 subtitle=Live TV from your own antenna
 major_version=0
-minor_version=1
+minor_version=27
 build_version=0
 bs_const=DEV_TOOLS=false
 rsg_version=1.3
