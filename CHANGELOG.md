@@ -16,8 +16,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   no separate caption stream any more, so a gap between captions can't hold
   up the picture, the problem that turned them off in 0.24.0. They need a
   software, NVENC or VAAPI (FFmpeg 6 or newer) encoder; Quick Sync and
-  VideoToolbox servers don't show captions yet. `BOWTIE_MULTITRACK=off`
-  still turns them off.
+  VideoToolbox servers don't show captions yet. With `BOWTIE_MULTITRACK=off`
+  the server no longer announces them to players.
 
 ## [0.26.1] — 2026-10-14
 

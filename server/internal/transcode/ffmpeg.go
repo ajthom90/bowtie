@@ -147,7 +147,7 @@ func BuildArgs(s JobSpec) []string {
 	}
 	if l.Captions {
 		switch s.D.VideoEncoder {
-		case "libx264", "h264_qsv", "h264_nvenc":
+		case "libx264", "h264_qsv", "h264_nvenc", "hevc_nvenc":
 			// The WebVTT rendition carries captions; in-band A53 would show twice.
 			args = append(args, "-a53cc", "0")
 		}

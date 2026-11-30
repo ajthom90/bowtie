@@ -1084,7 +1084,8 @@ func (m *Manager) adaptiveForStart(d transcode.Decision) (bool, error) {
 // (off with the BOWTIE_MULTITRACK kill switch or in the fallback, which
 // pass tracks=false). Otherwise the broadcast's CEA-608 rides in the video
 // (InbandCaptions) whenever the encoder keeps it, fallback included; only
-// the kill switch turns it off.
+// the kill switch leaves it out of the master (the encoder's default still
+// keeps the A/53 data in the video, as before captions were declared).
 func (m *Manager) layoutFor(channelID int64, d transcode.Decision, adaptive, tracks bool) transcode.Layout {
 	info, ok := m.ingest.ProgramInfo(channelID, m.trackProbe)
 	src := info.SourceHeight

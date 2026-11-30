@@ -282,8 +282,12 @@ export function Player({ target, onBack }: Props) {
     // Live captions ride in the video (CEA-608): the track appears on the
     // video element once the first caption is decoded (hls.js) or the
     // stream is parsed (Safari). Apply the saved choice when it does.
+    // A new track fires addtrack on textTracks; hls.js reusing the track an
+    // earlier session left on this element fires it on the video instead.
     const textTracks = video.textTracks
     const onCaptionTrack = () => {
+      // A WebVTT rendition goes through hls.subtitleTrack; don't show both.
+      if ((hlsRef.current?.subtitleTracks.length ?? 0) > 0) return
       const on = loadTrackPrefs().captions === true
       if (setInbandCaptions(textTracks, on) > 0) {
         setHasCaptions(true)
@@ -291,7 +295,11 @@ export function Player({ target, onBack }: Props) {
       }
     }
     textTracks.addEventListener('addtrack', onCaptionTrack)
-    captionsCleanupRef.current = () => textTracks.removeEventListener('addtrack', onCaptionTrack)
+    video.addEventListener('addtrack', onCaptionTrack)
+    captionsCleanupRef.current = () => {
+      textTracks.removeEventListener('addtrack', onCaptionTrack)
+      video.removeEventListener('addtrack', onCaptionTrack)
+    }
 
     if (Hls.isSupported()) {
       const hls = new Hls({
