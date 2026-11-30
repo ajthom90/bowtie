@@ -377,6 +377,17 @@ class BowtieClient(
         BowtieJson.decodeFromString(authed("POST", "/api/v1/recordings/$id/play"))
     }
 
+    /** Prepare (or report on) a ready recording's MP4 for offline viewing; call again until ready. */
+    suspend fun prepareRecordingDownload(id: Long): RecordingDownload = withContext(Dispatchers.IO) {
+        BowtieJson.decodeFromString(
+            authed(
+                method = "POST",
+                path = "/api/v1/recordings/$id/download",
+                bodyJson = BowtieJson.encodeToString(DownloadRequest()),
+            ),
+        )
+    }
+
     suspend fun saveRecordingPosition(id: Long, positionSec: Int): Unit = withContext(Dispatchers.IO) {
         authed(
             method = "PUT",
