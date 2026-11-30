@@ -9,11 +9,11 @@ plugins {
 // Release builds take their version from the tag (release.yml sets
 // BOWTIE_VERSION, e.g. "0.8.1"). versionCode must grow with every release so a
 // sideloaded APK installs over the previous one: major*1_000_000 +
-// minor*1_000 + patch. Local builds without it are "0.0.0-dev" / 1.
+// minor*1_000 + patch. Local builds without it are "0.27.0-dev" / 1.
 val bowtieVersion: String? = System.getenv("BOWTIE_VERSION")
     ?.removePrefix("v")
     ?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
-extra["bowtieVersionName"] = bowtieVersion ?: "0.0.0-dev"
+extra["bowtieVersionName"] = bowtieVersion ?: "0.27.0-dev"
 extra["bowtieVersionCode"] = bowtieVersion
     ?.split(".")
     ?.map(String::toInt)

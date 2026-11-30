@@ -7,6 +7,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-11-30
+
 ### Added
 
 - **Preview pictures when seeking in Roku recordings.** The server makes a
