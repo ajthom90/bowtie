@@ -235,7 +235,8 @@ export function RecordingPlayer({ recording, onBack, autoResume = false }: Props
                   ? 'media'
                   : 'other'
             const action = recovery.next(kind, Date.now())
-            if (action === 'reload') return hls.startLoad()
+            // Nothing to reload in place if the playlist never loaded.
+            if (action === 'reload' && hls.levels.length > 0) return hls.startLoad()
             if (action === 'recoverMedia') return hls.recoverMediaError()
             setPhase({
               kind: 'error',

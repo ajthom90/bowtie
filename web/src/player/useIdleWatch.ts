@@ -51,8 +51,8 @@ export function useIdleWatch(opts: { enabled: boolean; paused: boolean; onStop: 
       setState({ kind: 'active' })
       return
     }
-    // A new session counts as activity (someone just started or resumed it).
-    lastActivity.current = Date.now()
+    // The clock is not reset here: an automatic restart is not someone
+    // watching. Starting or resuming playback takes input, which counts.
     const tick = () => {
       const t = Date.now()
       const s = idleState({ now: t, lastActivity: lastActivity.current, pausedSince: pausedSince.current })

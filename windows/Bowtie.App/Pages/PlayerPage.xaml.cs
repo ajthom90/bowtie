@@ -237,6 +237,7 @@ public sealed partial class PlayerPage : Page
                 break;
             case PlayerState.TunersBusy busy:
                 StopMedia();
+                RetryButton.Content = "Try again";
                 ShowOverlay(busy: false, title: TunersBusyCopy.Title,
                     body: TunersBusyCopy.Body(busy.Sessions, busy.OtherInUse), retry: true);
                 break;

@@ -47,9 +47,10 @@ public static class IdleWatch
 
 /// <summary>
 /// After a playback failure the player opens a new session by itself, up to
-/// <see cref="MaxRestarts"/> times; a quiet spell of <see cref="ResetAfter"/>
-/// with no failure refills the budget. Only then is the error shown (and the
-/// session let go).
+/// <see cref="MaxRestarts"/> times; <see cref="ResetAfter"/> of healthy playback
+/// (see <see cref="MarkHealthy"/>) refills the budget. Only then is the error
+/// shown (and the session let go). A channel that never plays reaches the
+/// error after <see cref="MaxRestarts"/>, however slow each attempt is.
 /// </summary>
 public sealed class RecoveryBudget
 {
@@ -57,13 +58,16 @@ public sealed class RecoveryBudget
     public static readonly TimeSpan ResetAfter = TimeSpan.FromSeconds(60);
 
     private int _restarts;
-    private DateTimeOffset? _lastFailure;
+    private DateTimeOffset? _healthySince;
+
+    /// <summary>Playback is seen playing at <paramref name="now"/>.</summary>
+    public void MarkHealthy(DateTimeOffset now) => _healthySince ??= now;
 
     /// <summary>True: restart. False: give up.</summary>
     public bool AllowRestart(DateTimeOffset now)
     {
-        if (_lastFailure is { } last && now - last >= ResetAfter) _restarts = 0;
-        _lastFailure = now;
+        if (_healthySince is { } since && now - since >= ResetAfter) _restarts = 0;
+        _healthySince = null;
         if (_restarts >= MaxRestarts) return false;
         _restarts++;
         return true;
@@ -72,6 +76,6 @@ public sealed class RecoveryBudget
     public void Reset()
     {
         _restarts = 0;
-        _lastFailure = null;
+        _healthySince = null;
     }
 }

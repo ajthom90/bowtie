@@ -251,6 +251,7 @@ sub scheduleReplace()
     cancelPendingCreate()
     m.gen = m.gen + 1
     gen = m.gen
+    m.autoRestart = false
     m.is422Retry = false
     m.retryAttempt = 0
     m.retryTimer.control = "stop"
@@ -433,7 +434,9 @@ sub handleCreateResponse(resp as object)
         m.retryAttempt = 0
         m.is422Retry = false
         startHeartbeat()
-        startIdleWatch()
+        ' An automatic restart is not someone watching: keep the idle clock.
+        startIdleWatch(m.autoRestart <> true)
+        m.autoRestart = false
         startPlayback(playlistUrl)
         return
     end if
@@ -681,6 +684,7 @@ sub onVideoState()
         end if
         ' Successful frame → reset mid-play retry counter.
         m.retryAttempt = 0
+        bowtie.idle.markHealthy(m.recovery, nowSec())
         bowtie.live.seekLanded(m.live)
         ' Joining a stream already running starts at the server's oldest
         ' segment, up to its whole buffer behind: go to live instead.
@@ -820,6 +824,7 @@ sub restartOrFail()
     if bowtie.idle.allowRestart(m.recovery, nowSec())
         print "[player] opening a new session"
         scheduleReplace()
+        m.autoRestart = true
         showStarting("Reconnecting…")
         return
     end if
@@ -856,8 +861,8 @@ sub noteActivity()
     m.lastActivitySec = nowSec()
 end sub
 
-sub startIdleWatch()
-    noteActivity()
+sub startIdleWatch(countsAsActivity as boolean)
+    if countsAsActivity then noteActivity()
     m.pausedSinceSec = 0
     hideIdlePrompt()
     if m.idleTimer <> invalid
@@ -911,6 +916,11 @@ end sub
 
 sub showFailed(title as string, detail as string)
     m.uiPhase = "failed"
+    ' A create still in flight (a restart) must not start playing under the
+    ' error: hang it up, and a late answer fails the gen check (and is deleted).
+    cancelPendingCreate()
+    m.gen = m.gen + 1
+    m.debounceTimer.control = "stop"
     releaseViewer()
     m.retryButton.text = "Try again"
     clearSignal()

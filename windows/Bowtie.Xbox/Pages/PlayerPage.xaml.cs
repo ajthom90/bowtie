@@ -257,6 +257,7 @@ namespace BowtieXbox.Pages
                 case PlayerState.TunersBusy busy:
                     StopMedia();
                     KeepScreenOn(false);
+                    RetryButton.Content = "Try again";
                     ShowOverlay(busy: false, title: TunersBusyCopy.Title,
                         body: TunersBusyCopy.Body(busy.Sessions, busy.OtherInUse), retry: true);
                     break;

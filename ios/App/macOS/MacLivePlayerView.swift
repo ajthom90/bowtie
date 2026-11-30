@@ -184,7 +184,7 @@ struct MacLivePlayerView: View {
         }
         #endif
         .drivesIdleWatch(playerModel) {
-            bridge.player?.timeControlStatus == .paused
+            bridge.player?.timeControlStatus
         }
         .drivesSleepTimer(sleepTimer) {
             // Stop here, not in onDisappear: that keeps the session for PiP.

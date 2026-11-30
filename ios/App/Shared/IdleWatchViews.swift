@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import BowtieKit
 
@@ -6,14 +7,19 @@ import BowtieKit
 
 extension View {
     /// Drives "Still watching?" while this live player is on screen: once a
-    /// second it reports whether playback is paused and lets the model show,
-    /// count down or act on the prompt (stop and free the tuner).
-    func drivesIdleWatch(_ model: PlayerModel, isPaused: @escaping @MainActor () -> Bool) -> some View {
+    /// second it reports whether playback is paused or playing and lets the
+    /// model show, count down or act on the prompt (stop and free the tuner).
+    func drivesIdleWatch(
+        _ model: PlayerModel,
+        status: @escaping @MainActor () -> AVPlayer.TimeControlStatus?
+    ) -> some View {
         task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
-                model.setPaused(isPaused())
+                let now = status()
+                model.setPaused(now == .paused)
+                if now == .playing { model.notePlaying() }
                 model.tickIdle()
             }
         }

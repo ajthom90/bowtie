@@ -332,6 +332,7 @@ fun TvPlayerScreen(
         while (true) {
             kotlinx.coroutines.delay(1_000L)
             viewModelLatest.value.onPausedChanged(!engine.player.playWhenReady)
+            if (engine.player.isPlaying) viewModelLatest.value.notePlaying()
             viewModelLatest.value.tickIdle()
         }
     }

@@ -70,7 +70,7 @@ public class RecoveryIdleTests
     }
 
     [Fact]
-    public async Task The_restart_budget_refills_after_a_quiet_minute()
+    public async Task The_restart_budget_refills_after_a_minute_of_playing()
     {
         var (vm, _, clock) = Make();
         vm.Play(News);
@@ -79,12 +79,31 @@ public class RecoveryIdleTests
         await vm.ReplaceTask;
         vm.OnPlaybackFailed("x");
         await vm.ReplaceTask;
+        vm.OnPlaybackRecovered(); // the picture plays
         clock.Advance(TimeSpan.FromSeconds(61));
         vm.OnPlaybackFailed("x");
         await vm.ReplaceTask;
         Assert.IsType<PlayerState.Playing>(vm.State);
         vm.Dispose();
     }
+
+    [Fact]
+    public async Task A_channel_that_never_plays_gives_up_however_slow_each_attempt_is()
+    {
+        var (vm, _, clock) = Make();
+        vm.Play(News);
+        await vm.ReplaceTask;
+        vm.OnPlaybackFailed("x");
+        await vm.ReplaceTask;
+        clock.Advance(TimeSpan.FromMinutes(5));
+        vm.OnPlaybackFailed("x");
+        await vm.ReplaceTask;
+        clock.Advance(TimeSpan.FromMinutes(5));
+        vm.OnPlaybackFailed("x");
+        Assert.IsType<PlayerState.Failed>(vm.State);
+        vm.Dispose();
+    }
+
 
     [Fact]
     public async Task A_second_403_fails_and_deletes_the_viewer()

@@ -5,9 +5,11 @@
  * Each failure gets, in order: one in-place recovery of its kind (reload the
  * playlist for a network error, re-init the decoder for a media error), then
  * up to MAX_RESTARTS fresh server sessions. Only after that is the error
- * shown, and the player then lets go of its session. A quiet spell of
- * RECOVERY_RESET_MS (no failures) refills the budget, so a stream that
- * hiccups once an hour recovers every time.
+ * shown, and the player then lets go of its session. RECOVERY_RESET_MS of
+ * healthy playback (the picture playing, see `healthy`) refills the budget,
+ * so a stream that hiccups once an hour recovers every time, while a channel
+ * that never plays reaches the error after MAX_RESTARTS however slow each
+ * attempt is.
  */
 
 export type FailureKind = 'network' | 'media' | 'other'
@@ -27,6 +29,8 @@ export type RecoveryPolicy = {
   next: (kind: FailureKind, now: number) => RecoveryAction
   /** A new session started: in-place recovery may be tried again on it. */
   sessionStarted: () => void
+  /** The picture is playing at `now` (ms); call it whenever playback is seen playing. */
+  healthy: (now: number) => void
   /** Start over (the viewer pressed Try again, or changed channel/quality). */
   reset: () => void
 }
@@ -42,18 +46,19 @@ export function createRecoveryPolicy(opts?: {
   const inPlace = opts?.inPlace ?? true
   let restarts = 0
   let tried = { network: false, media: false }
-  let lastFailure: number | null = null
+  // When playback was first seen playing since the last failure.
+  let healthySince: number | null = null
 
   const reset = () => {
     restarts = 0
     tried = { network: false, media: false }
-    lastFailure = null
+    healthySince = null
   }
 
   return {
     next(kind, now) {
-      if (lastFailure != null && now - lastFailure >= resetMs) reset()
-      lastFailure = now
+      if (healthySince != null && now - healthySince >= resetMs) reset()
+      healthySince = null
       if (inPlace && kind === 'network' && !tried.network) {
         tried.network = true
         return 'reload'
@@ -70,6 +75,9 @@ export function createRecoveryPolicy(opts?: {
     },
     sessionStarted() {
       tried = { network: false, media: false }
+    },
+    healthy(now) {
+      if (healthySince == null) healthySince = now
     },
     reset,
   }

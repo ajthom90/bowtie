@@ -20,8 +20,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 - **Live TV recovers by itself.** When a stream stops (network drop, the
   server restarting, a phone or tab waking from sleep, the server ending the
-  stream), the player now reconnects with a fresh session, up to twice a
-  minute, before showing an error. The web player also retries in place
+  stream), the player now reconnects with a fresh session, up to twice,
+  before showing an error. A minute of good playback earns two more, so a
+  stream that hiccups now and then keeps recovering while a channel that
+  never plays still ends on the error. The web player also retries in place
   first (reload for network errors, decoder reset for media errors), and a
   web page coming back from sleep checks its stream straight away.
 - **Error screens no longer hold a tuner.** When playback gives up, the app

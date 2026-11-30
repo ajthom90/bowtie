@@ -110,7 +110,7 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
     const fail = (kind: FailureKind, message: string) => {
       if (cancelled) return
       const action = recoveryRef.current.next(kind, Date.now())
-      if (action === 'reload' && hls) {
+      if (action === 'reload' && hls && hls.levels.length > 0) {
         hls.startLoad()
         return
       }
@@ -156,9 +156,13 @@ export function MultiviewTile({ tile, index, audio, programTitle, onAudio, onCha
           else fail('other', PLAYBACK_FAILED.message)
         })
         hls.on(Hls.Events.FRAG_BUFFERED, () => setReconnecting(false))
+        video.onplaying = () => recoveryRef.current.healthy(Date.now())
       } else if (canPlayNativeHls()) {
         video.onerror = () => fail('other', STREAM_STOPPED)
-        video.onplaying = () => setReconnecting(false)
+        video.onplaying = () => {
+          setReconnecting(false)
+          recoveryRef.current.healthy(Date.now())
+        }
         video.src = url
         play(video)
       } else {

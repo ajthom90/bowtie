@@ -38,8 +38,10 @@ object IdleWatch {
 
 /**
  * After a playback failure the player opens a new session by itself, up to
- * [MAX_RESTARTS] times; a quiet spell of [RESET_MS] with no failure refills
- * the budget. Only then is the error shown (and the session let go).
+ * [MAX_RESTARTS] times; [RESET_MS] of healthy playback (see [markHealthy])
+ * refills the budget. Only then is the error shown (and the session let go).
+ * A channel that never plays reaches the error after [MAX_RESTARTS], however
+ * slow each attempt is.
  */
 class RecoveryBudget {
     companion object {
@@ -48,13 +50,18 @@ class RecoveryBudget {
     }
 
     private var restarts = 0
-    private var lastFailureMs: Long? = null
+    private var healthySinceMs: Long? = null
+
+    /** Playback is seen playing at [nowMs]. */
+    fun markHealthy(nowMs: Long) {
+        if (healthySinceMs == null) healthySinceMs = nowMs
+    }
 
     /** true: restart. false: give up. */
     fun allowRestart(nowMs: Long): Boolean {
-        val last = lastFailureMs
-        if (last != null && nowMs - last >= RESET_MS) restarts = 0
-        lastFailureMs = nowMs
+        val since = healthySinceMs
+        if (since != null && nowMs - since >= RESET_MS) restarts = 0
+        healthySinceMs = null
         if (restarts >= MAX_RESTARTS) return false
         restarts++
         return true
@@ -62,6 +69,6 @@ class RecoveryBudget {
 
     fun reset() {
         restarts = 0
-        lastFailureMs = null
+        healthySinceMs = null
     }
 }

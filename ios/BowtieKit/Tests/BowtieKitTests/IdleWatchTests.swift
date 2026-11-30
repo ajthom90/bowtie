@@ -20,13 +20,23 @@ final class IdleWatchTests: XCTestCase {
         XCTAssertEqual(IdleWatch.promptText(remaining: 41.2), "Stopping in 42 s to free the tuner.")
     }
 
-    func testRecoveryAllowsTwoRestartsAndRefillsAfterAQuietMinute() {
+    func testRecoveryAllowsTwoRestartsHoweverSlowEachAttemptIs() {
+        var budget = RecoveryBudget()
+        XCTAssertTrue(budget.allowRestart(now: t0))
+        XCTAssertTrue(budget.allowRestart(now: t0 + 5 * RecoveryBudget.resetAfter))
+        XCTAssertFalse(budget.allowRestart(now: t0 + 10 * RecoveryBudget.resetAfter))
+        budget.reset()
+        XCTAssertTrue(budget.allowRestart(now: t0))
+    }
+
+    func testAMinuteOfPlayingRefillsTheBudget() {
         var budget = RecoveryBudget()
         XCTAssertTrue(budget.allowRestart(now: t0))
         XCTAssertTrue(budget.allowRestart(now: t0 + 1))
-        XCTAssertFalse(budget.allowRestart(now: t0 + 2))
-        XCTAssertTrue(budget.allowRestart(now: t0 + 2 + RecoveryBudget.resetAfter))
-        budget.reset()
-        XCTAssertTrue(budget.allowRestart(now: t0))
+        budget.markHealthy(now: t0 + 10)
+        budget.markHealthy(now: t0 + 40) // later marks don't move the start
+        XCTAssertFalse(budget.allowRestart(now: t0 + 10 + RecoveryBudget.resetAfter - 1))
+        budget.markHealthy(now: t0 + 100)
+        XCTAssertTrue(budget.allowRestart(now: t0 + 100 + RecoveryBudget.resetAfter))
     }
 }

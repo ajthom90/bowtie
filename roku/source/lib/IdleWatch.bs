@@ -67,15 +67,23 @@ namespace bowtie.idle
         return 60
     end function
 
+    ' healthySince: when playback was first seen playing since the last
+    ' failure. A minute of it refills the budget, so a channel that never
+    ' plays reaches the error after maxRestarts however slow each attempt is.
     function newRecovery() as object
-        return { restarts: 0, lastFailure: 0 }
+        return { restarts: 0, healthySince: 0 }
     end function
+
+    ' Playback is seen playing at atSec.
+    sub markHealthy(rec as object, atSec as integer)
+        if rec.healthySince = 0 then rec.healthySince = atSec
+    end sub
 
     ' A failure the in-place retries can't fix: true → open a new session;
     ' false → give up (show the error and free the tuner).
     function allowRestart(rec as object, atSec as integer) as boolean
-        if rec.lastFailure > 0 and atSec - rec.lastFailure >= bowtie.idle.resetSec() then rec.restarts = 0
-        rec.lastFailure = atSec
+        if rec.healthySince > 0 and atSec - rec.healthySince >= bowtie.idle.resetSec() then rec.restarts = 0
+        rec.healthySince = 0
         if rec.restarts < bowtie.idle.maxRestarts()
             rec.restarts = rec.restarts + 1
             return true
@@ -85,7 +93,7 @@ namespace bowtie.idle
 
     sub resetRecovery(rec as object)
         rec.restarts = 0
-        rec.lastFailure = 0
+        rec.healthySince = 0
     end sub
 
 end namespace

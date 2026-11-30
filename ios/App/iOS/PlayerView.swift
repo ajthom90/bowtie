@@ -180,7 +180,7 @@ struct PlayerView: View {
             Task { await leave() }
         }
         .drivesIdleWatch(playerModel) {
-            bridge.player?.timeControlStatus == .paused
+            bridge.player?.timeControlStatus
         }
         .task(id: coordinationKey) {
             coordinatePlayback()

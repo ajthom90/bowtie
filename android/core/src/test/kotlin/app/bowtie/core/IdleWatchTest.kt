@@ -27,13 +27,24 @@ class IdleWatchTest {
     }
 
     @Test
-    fun recoveryAllowsTwoRestartsAndRefillsAfterAQuietMinute() {
+    fun recoveryAllowsTwoRestartsHoweverSlowEachAttemptIs() {
+        val r = RecoveryBudget()
+        assertTrue(r.allowRestart(0))
+        assertTrue(r.allowRestart(5 * RecoveryBudget.RESET_MS))
+        assertFalse(r.allowRestart(10 * RecoveryBudget.RESET_MS))
+        r.reset()
+        assertTrue(r.allowRestart(0))
+    }
+
+    @Test
+    fun aMinuteOfPlayingRefillsTheBudget() {
         val r = RecoveryBudget()
         assertTrue(r.allowRestart(0))
         assertTrue(r.allowRestart(1_000))
-        assertFalse(r.allowRestart(2_000))
-        assertTrue(r.allowRestart(2_000 + RecoveryBudget.RESET_MS))
-        r.reset()
-        assertTrue(r.allowRestart(0))
+        r.markHealthy(10_000)
+        r.markHealthy(40_000) // later marks don't move the start
+        assertFalse(r.allowRestart(10_000 + RecoveryBudget.RESET_MS - 1))
+        r.markHealthy(100_000)
+        assertTrue(r.allowRestart(100_000 + RecoveryBudget.RESET_MS))
     }
 }

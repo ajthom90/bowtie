@@ -378,7 +378,9 @@ export function Player({ target, onBack }: Props) {
   failureRef.current = (kind, message) => {
     const action = recoveryRef.current.next(kind, Date.now())
     const hls = hlsRef.current
-    if (action === 'reload' && hls) {
+    // A playlist that never loaded has nothing to reload in place (startLoad
+    // is a no-op then): open a new session instead.
+    if (action === 'reload' && hls && hls.levels.length > 0) {
       hls.startLoad()
       showNotice(RECONNECTING)
     } else if (action === 'recoverMedia' && hls) {
@@ -391,6 +393,15 @@ export function Player({ target, onBack }: Props) {
       stopWithError({ message, tunerBusy: false, retry: true })
     }
   }
+
+  // Playing picture: after a minute of it, a later failure gets a full recovery budget.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const onPlaying = () => recoveryRef.current.healthy(Date.now())
+    video.addEventListener('playing', onPlaying)
+    return () => video.removeEventListener('playing', onPlaying)
+  }, [])
 
   // Open the viewer for this channel and quality (again on Try again). Starting
   // can take up to about 50 s: whichever of "created" and "cleanup" (Back, a new quality,

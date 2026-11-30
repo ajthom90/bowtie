@@ -39,23 +39,30 @@ public enum IdleWatch {
 }
 
 /// After a playback failure the player opens a new session by itself, up to
-/// `maxRestarts` times; a quiet spell of `resetAfter` with no failure refills
-/// the budget. Only then is the error shown (and the session let go).
+/// `maxRestarts` times; `resetAfter` of healthy playback (see `markHealthy`)
+/// refills the budget. Only then is the error shown (and the session let go).
+/// A channel that never plays reaches the error after `maxRestarts`, however
+/// slow each attempt is.
 public struct RecoveryBudget: Sendable {
     public static let maxRestarts = 2
     public static let resetAfter: TimeInterval = 60
 
     private var restarts = 0
-    private var lastFailure: Date?
+    private var healthySince: Date?
 
     public init() {}
 
+    /// Playback is seen playing at `now`.
+    public mutating func markHealthy(now: Date) {
+        if healthySince == nil { healthySince = now }
+    }
+
     /// true: restart. false: give up.
     public mutating func allowRestart(now: Date) -> Bool {
-        if let lastFailure, now.timeIntervalSince(lastFailure) >= Self.resetAfter {
+        if let healthySince, now.timeIntervalSince(healthySince) >= Self.resetAfter {
             restarts = 0
         }
-        lastFailure = now
+        healthySince = nil
         guard restarts < Self.maxRestarts else { return false }
         restarts += 1
         return true
@@ -63,6 +70,6 @@ public struct RecoveryBudget: Sendable {
 
     public mutating func reset() {
         restarts = 0
-        lastFailure = nil
+        healthySince = nil
     }
 }

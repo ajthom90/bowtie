@@ -286,13 +286,20 @@ class PlayerViewModel(
      */
     fun onPlaybackFailed(message: String) {
         val current = _state.value
-        if (current !is State.Playing && current !is State.Stalled && current !is State.Starting) return
+        // Not while Starting: a failure then is the old stream's, already let go.
+        if (current !is State.Playing && current !is State.Stalled) return
         if (_currentChannel.value != null && recovery.allowRestart(nowMs())) {
             _reconnecting.value = true
             scheduleReplace()
             return
         }
         failAndRelease(State.Failed(message))
+    }
+
+    /** The player is playing; called about once a second while it is. */
+    fun notePlaying() {
+        val current = _state.value
+        if (current is State.Playing || current is State.Stalled) recovery.markHealthy(nowMs())
     }
 
     /** Show [failed] and let the viewer go, so an error screen never holds a tuner. */
@@ -415,9 +422,10 @@ class PlayerViewModel(
             activeViewerId = session.viewerId
             lastSession = session
             _channelsStale.value = false
+            // A new session someone started counts as activity; an automatic
+            // restart doesn't, so an unattended stream still reaches the prompt.
+            if (!_reconnecting.value) lastActivityMs = nowMs()
             _reconnecting.value = false
-            // A new session counts as activity (someone just started or resumed it).
-            lastActivityMs = nowMs()
             pausedSinceMs = null
             _state.value = State.Playing(session)
             resetSlowStart()

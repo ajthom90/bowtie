@@ -283,8 +283,9 @@ public final class PlayerModel {
     /// The player's own retries (1s, 2s, 4s) ran out: open a new session by
     /// itself while `RecoveryBudget` allows, else `stallFailed`.
     public func playbackFailed(_ message: String? = nil) async {
+        // Not while starting: a failure then is the old stream's, already let go.
         switch state {
-        case .playing, .stalled, .starting:
+        case .playing, .stalled:
             break
         default:
             return
@@ -344,6 +345,14 @@ public final class PlayerModel {
     public func keepWatching() {
         lastActivity = now()
         idlePromptRemaining = nil
+    }
+
+    /// The player is playing; called about once a second while it is.
+    public func notePlaying() {
+        switch state {
+        case .playing, .stalled: recovery.markHealthy(now: now())
+        default: break
+        }
     }
 
     public func setPaused(_ paused: Bool) {
@@ -575,9 +584,10 @@ public final class PlayerModel {
             }
             activeViewerId = session.viewerId
             lastSession = session
+            // A new session someone started counts as activity; an automatic
+            // restart doesn't, so an unattended stream still reaches the prompt.
+            if !isReconnecting { lastActivity = now() }
             isReconnecting = false
-            // A new session counts as activity (someone just started or resumed it).
-            lastActivity = now()
             pausedSince = nil
             state = .playing(session)
             resetSlowStart()

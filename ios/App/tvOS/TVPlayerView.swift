@@ -156,7 +156,7 @@ struct TVPlayerView: View {
             Task { await leave() }
         }
         .drivesIdleWatch(playerModel) {
-            bridge.player?.timeControlStatus == .paused
+            bridge.player?.timeControlStatus
         }
         // SharePlay: bind the group to the AVPlayer, whichever came first.
         .task(id: coordinationKey) {

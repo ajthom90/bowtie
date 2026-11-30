@@ -286,8 +286,10 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         if (State is PlayerState.Playing or PlayerState.Stalled) State = new PlayerState.Stalled();
     }
 
+    /// <summary>The player is playing (after a stall, or at all).</summary>
     public void OnPlaybackRecovered()
     {
+        if (State is PlayerState.Playing or PlayerState.Stalled) _recovery.MarkHealthy(_timeProvider.GetUtcNow());
         if (_lastSession is { } s && State is PlayerState.Stalled) State = new PlayerState.Playing(s);
     }
 
@@ -298,7 +300,8 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
     /// </summary>
     public void OnPlaybackFailed(string message)
     {
-        if (State is not (PlayerState.Playing or PlayerState.Stalled or PlayerState.Starting)) return;
+        // Not while Starting: a failure then is the old stream's, already let go.
+        if (State is not (PlayerState.Playing or PlayerState.Stalled)) return;
         if (CurrentChannel != null && _recovery.AllowRestart(_timeProvider.GetUtcNow()))
         {
             IsReconnecting = true;
@@ -471,9 +474,10 @@ public sealed class PlayerViewModel : ObservableObject, IDisposable
         _activeViewerId = session.ViewerId;
         _lastSession = session;
         ChannelsStale = false;
+        // A new session someone started counts as activity; an automatic
+        // restart doesn't, so an unattended stream still reaches the prompt.
+        if (!IsReconnecting) _lastActivity = _timeProvider.GetUtcNow();
         IsReconnecting = false;
-        // A new session counts as activity (someone just started or resumed it).
-        _lastActivity = _timeProvider.GetUtcNow();
         _pausedSince = null;
         State = new PlayerState.Playing(session);
         StartHeartbeat(session.ViewerId, session.PlaylistUrl);

@@ -30,13 +30,29 @@ test('paused: asks after 15 minutes; a press after the pause counts', () => {
     assert.match(out.text, /Still watching\?.*42 s/);
 });
 
-test('recovery: two restarts, then give up; a quiet minute refills it', () => {
+test('recovery: two restarts, then give up, however slow each attempt is', () => {
+    const out = runBrs(LIB, `
+        r = bowtie_idle_newRecovery()
+        out.a = bowtie_idle_allowRestart(r, ${T0})
+        out.b = bowtie_idle_allowRestart(r, ${T0} + 300)
+        out.c = bowtie_idle_allowRestart(r, ${T0} + 600)
+    `);
+    assert.deepEqual([out.a, out.b, out.c], [true, true, false]);
+});
+
+test('recovery: a minute of playing refills the budget', () => {
     const out = runBrs(LIB, `
         r = bowtie_idle_newRecovery()
         out.a = bowtie_idle_allowRestart(r, ${T0})
         out.b = bowtie_idle_allowRestart(r, ${T0} + 5)
-        out.c = bowtie_idle_allowRestart(r, ${T0} + 10)
-        out.d = bowtie_idle_allowRestart(r, ${T0} + 70)
+        bowtie_idle_markHealthy(r, ${T0} + 10)
+        bowtie_idle_markHealthy(r, ${T0} + 40)
+        out.short = bowtie_idle_allowRestart(r, ${T0} + 69)
+        r2 = bowtie_idle_newRecovery()
+        bowtie_idle_allowRestart(r2, ${T0})
+        bowtie_idle_allowRestart(r2, ${T0} + 5)
+        bowtie_idle_markHealthy(r2, ${T0} + 10)
+        out.long = bowtie_idle_allowRestart(r2, ${T0} + 70)
     `);
-    assert.deepEqual([out.a, out.b, out.c, out.d], [true, true, false, true]);
+    assert.deepEqual([out.a, out.b, out.short, out.long], [true, true, false, true]);
 });
