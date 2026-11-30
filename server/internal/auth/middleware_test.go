@@ -141,3 +141,35 @@ func TestAdminRouteUsesCurrentRole(t *testing.T) {
 		t.Fatalf("deleted: %d, want 401", c)
 	}
 }
+
+// Authenticate applies the same current-row checks as RequireUser.
+func TestAuthenticateChecksCurrentUser(t *testing.T) {
+	a, s := openTestAuth(t)
+	id, err := s.CreateUser(store.User{Username: "eve", PasswordHash: "hash", Role: "admin", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.UserByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	tok, err := a.NewAccessToken(u, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Role = "viewer"
+	if err := s.UpdateUser(u); err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.Authenticate(tok, now)
+	if err != nil || c.Role != "viewer" {
+		t.Fatalf("Authenticate after demotion = %+v, %v; want role viewer", c, err)
+	}
+	if err := s.RevokeSessions(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Authenticate(tok, now); err == nil {
+		t.Fatal("Authenticate accepted a token from before RevokeSessions")
+	}
+}

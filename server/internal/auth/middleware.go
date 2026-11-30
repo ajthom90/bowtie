@@ -38,20 +38,14 @@ func RequireUser(a *Auth) func(http.Handler) http.Handler {
 				writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}
-			u, err := a.Store.UserByID(claims.UserID)
-			if err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
+			if err := a.checkCurrent(&claims); err != nil {
+				if errors.Is(err, errSessionEnded) {
 					writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
 					return
 				}
 				writeJSONError(w, http.StatusInternalServerError, "user lookup failed")
 				return
 			}
-			if u.TokenVersion != claims.TokenVersion {
-				writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
-				return
-			}
-			claims.Username, claims.Role = u.Username, u.Role
 			ctx := context.WithValue(r.Context(), claimsContextKey{}, claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -89,4 +83,40 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// errSessionEnded: the token's user is gone or its sessions were revoked.
+var errSessionEnded = errors.New("session ended")
+
+// checkCurrent checks claims against the user's current row and replaces
+// Username and Role with the stored values. errSessionEnded if the user no
+// longer exists or the token predates the user's last session revoke.
+func (a *Auth) checkCurrent(c *Claims) error {
+	u, err := a.Store.UserByID(c.UserID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errSessionEnded
+		}
+		return err
+	}
+	if u.TokenVersion != c.TokenVersion {
+		return errSessionEnded
+	}
+	c.Username, c.Role = u.Username, u.Role
+	return nil
+}
+
+// Authenticate validates a raw access token the way RequireUser does: the
+// signature and expiry, then the user's current row (deleted users and
+// revoked sessions are rejected; Role is the stored role). For handlers that
+// accept a Bearer token outside the middleware.
+func (a *Auth) Authenticate(raw string, now time.Time) (Claims, error) {
+	claims, err := a.ParseAccessToken(raw, now)
+	if err != nil {
+		return Claims{}, err
+	}
+	if err := a.checkCurrent(&claims); err != nil {
+		return Claims{}, err
+	}
+	return claims, nil
 }
