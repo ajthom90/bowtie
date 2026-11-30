@@ -1,3 +1,5 @@
+// Node types: this test sets process.env.TZ.
+/// <reference types="node" />
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   MAX_HOURS,
