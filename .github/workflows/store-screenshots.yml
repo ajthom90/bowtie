@@ -128,13 +128,16 @@ jobs:
           bad = []
           for test in json.load(open(os.path.join(src, 'manifest.json'))):
               for a in test.get('attachments', []):
-                  name = re.match(r'[0-9a-z-]+', a['suggestedHumanReadableName']).group(0)
+                  m = re.match(r'(\d\d-[a-z-]+|sign-in-stuck)_', a['suggestedHumanReadableName'])
+                  if not m or not a['exportedFileName'].endswith('.png'):
+                      continue
+                  name = m.group(1)
                   im = Image.open(os.path.join(src, a['exportedFileName']))
                   # App Store Connect rejects images with an alpha channel.
                   im.convert('RGB').save(os.path.join(dst, name + '.png'))
                   size = f'{im.width}x{im.height}'
                   print(name, size)
-                  if size not in sizes:
+                  if size not in sizes and name != 'sign-in-stuck':
                       bad.append(f'{name} is {size}, not {os.environ["SIZES"]}')
           if bad:
               sys.exit('\n'.join(bad))
@@ -146,3 +149,27 @@ jobs:
           name: ${{ matrix.folder }}
           path: ${{ runner.temp }}/${{ matrix.folder }}
           if-no-files-found: warn
+
+  # Commits the images to the store-screenshots branch (replaced on each run),
+  # so they can be reviewed and copied into docs/store/screenshots/apple/.
+  publish:
+    needs: capture
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: shots
+      - name: Push to the store-screenshots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd shots
+          git init -q -b store-screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898099+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "App Store screenshots from run ${{ github.run_id }} (${{ github.sha }})"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" store-screenshots

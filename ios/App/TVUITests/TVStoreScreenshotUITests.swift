@@ -31,8 +31,16 @@ final class TVStoreScreenshotUITests: XCTestCase {
 
         if first == urlField && !recordings.exists && !usePassword.exists && !username.exists {
             type(env["BOWTIE_UITEST_URL"]!, into: urlField)
-            press(app.buttons["Validate"])
-            first = waitForAny([usePassword, username], timeout: 20)
+            // Return on the keyboard can submit the address by itself.
+            first = waitForAny([usePassword, username], timeout: 5)
+            if first == nil {
+                if !app.buttons["Validate"].exists {
+                    attach("sign-in-stuck")
+                    XCTFail("after typing the address:\n\(app.debugDescription)")
+                }
+                press(app.buttons["Validate"])
+                first = waitForAny([usePassword, username], timeout: 20)
+            }
         }
         if first == usePassword || usePassword.exists {
             press(usePassword)

@@ -1,7 +1,7 @@
 import XCTest
 
-/// App Store screenshots: signs in, then captures the channel list, a guide
-/// search, Recordings and Downloads (after downloading a short recording).
+/// App Store screenshots: signs in, then captures the channel list,
+/// Recordings, Downloads (after downloading a short recording) and a guide search.
 /// Skipped unless a server is supplied, like PlaybackUITests:
 ///
 ///     TEST_RUNNER_BOWTIE_UITEST_URL=https://tv.example.com \
@@ -37,6 +37,32 @@ final class StoreScreenshotUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(6))
         attach("01-channels")
 
+        app.buttons["Recordings"].tap()
+        let recordingsBar = app.navigationBars["Recordings"]
+        XCTAssertTrue(recordingsBar.waitForExistence(timeout: 10), "no Recordings screen")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        attach("03-recordings")
+
+        downloadARecording()
+        recordingsBar.buttons["Downloads"].tap()
+        let downloadsBar = app.navigationBars["Downloads"]
+        XCTAssertTrue(downloadsBar.waitForExistence(timeout: 10), "no Downloads screen")
+        // The server converts the recording to MP4 first; wait for a finished
+        // download (its status line is just the size, like "412 MB").
+        let finished = app.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "^[0-9.,]+ (KB|MB|GB)$")
+        ).firstMatch
+        let done = finished.waitForExistence(timeout: 600)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        attach("04-downloads")
+        XCTAssertTrue(done, "the download did not finish:\n\(app.debugDescription)")
+
+        // Back to the channel list for the guide search.
+        downloadsBar.buttons.firstMatch.tap()
+        XCTAssertTrue(recordingsBar.waitForExistence(timeout: 10), "did not come back to Recordings")
+        recordingsBar.buttons.firstMatch.tap()
+        XCTAssertTrue(channels.waitForExistence(timeout: 10), "channel list did not come back")
+
         // Guide search. No playing video: App Review can object to recognizable
         // broadcast shows in screenshots.
         let search = app.searchFields.firstMatch
@@ -50,52 +76,29 @@ final class StoreScreenshotUITests: XCTestCase {
         search.typeText((env["BOWTIE_UITEST_SEARCH"] ?? "news") + "\n")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
         attach("02-search")
-        // Back to the channel list without hunting for the search's close button.
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(channels.waitForExistence(timeout: 20), "channel list did not come back")
-        app.buttons["Recordings"].tap()
-        XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 10), "no Recordings screen")
-        RunLoop.current.run(until: Date().addingTimeInterval(5))
-        attach("03-recordings")
-
-        downloadARecording()
-        app.navigationBars["Recordings"].buttons["Downloads"].tap()
-        XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 10), "no Downloads screen")
-        // The server converts the recording to MP4 first; wait for a finished
-        // download (its status line is just the size, like "412 MB").
-        let finished = app.staticTexts.matching(
-            NSPredicate(format: "label MATCHES %@", "^[0-9.,]+ (KB|MB|GB)$")
-        ).firstMatch
-        let done = finished.waitForExistence(timeout: 420)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        attach("04-downloads")
-        XCTAssertTrue(done, "the download did not finish:\n\(app.debugDescription)")
     }
 
-    /// Starts a download of a short recording from its context menu, unless
-    /// one is already downloaded (a reused simulator).
+    /// Starts a download of a short finished recording from its context menu.
     private func downloadARecording() {
         let recorded = app.buttons["Recorded"]
         if recorded.exists { recorded.tap() }
-        let cells = app.cells
-        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "no recordings to download")
-        // Under an hour converts and downloads quickly.
-        let short = cells.matching(
-            NSPredicate(format: "label CONTAINS ' min' AND NOT (label CONTAINS ' hr')")
-        ).firstMatch
-        let cell = short.exists ? short : cells.firstMatch
-        cell.press(forDuration: 1.2)
+        // A finished recording's row reads like "Title, Recorded, …, 23 min, …".
+        // Under an hour converts and downloads quickly; skip Continue Watching
+        // cards ("16 min left").
+        let finished = NSPredicate(format: "label CONTAINS ', Recorded,' AND NOT (label CONTAINS ' left')")
+        let short = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            finished, NSPredicate(format: "label CONTAINS ' min' AND NOT (label CONTAINS ' hr')"),
+        ])
+        let shortRow = app.buttons.matching(short).firstMatch
+        let anyRow = app.buttons.matching(finished).firstMatch
+        XCTAssertTrue(anyRow.waitForExistence(timeout: 10), "no finished recording to download:\n\(app.debugDescription)")
+        let row = shortRow.exists ? shortRow : anyRow
+        row.press(forDuration: 1.2)
         let download = app.buttons["Download"]
-        if download.waitForExistence(timeout: 5) {
-            download.tap()
-            // The preparing step shows on the menu title; give the toast time to go.
-            RunLoop.current.run(until: Date().addingTimeInterval(4))
-        } else {
-            // Already downloaded or downloading: close the menu.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        }
+        XCTAssertTrue(download.waitForExistence(timeout: 5), "no Download in the menu:\n\(app.debugDescription)")
+        download.tap()
+        // Let the "Downloading …" toast go.
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
     }
 
     private func signIn(_ env: [String: String], channels: XCUIElement) {
