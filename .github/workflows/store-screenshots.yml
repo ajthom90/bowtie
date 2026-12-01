@@ -9,8 +9,6 @@ name: App Store screenshots
 # internet), BOWTIE_UITEST_USER and BOWTIE_UITEST_PASS: the App Review account.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-85oc8s]  # TEMP: trial runs before merge
 
 permissions:
   contents: read

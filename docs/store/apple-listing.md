@@ -75,7 +75,9 @@ In `docs/store/screenshots/apple/`, taken against a real server with the
 StoreScreenshotUITests (iOS) and TVStoreScreenshotUITests (tvOS) UI tests.
 To retake them, run the **App Store screenshots** workflow from the Actions
 tab (it needs the `BOWTIE_UITEST_URL`, `BOWTIE_UITEST_USER` and
-`BOWTIE_UITEST_PASS` secrets) and copy each device's artifact into its folder:
+`BOWTIE_UITEST_PASS` secrets) and copy the images from the `store-screenshots` branch it pushes into these folders.
+Taken 2026-12-01 for 0.27.0 (iPhone and iPad: channels, guide search,
+Recordings, Downloads; Apple TV: channels, grid guide, Recordings):
 
 | Folder | Size | Store slot |
 |---|---|---|
