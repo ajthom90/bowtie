@@ -120,12 +120,14 @@ and [docs/roadmap.md](docs/roadmap.md) for what's next.
 
 ### Docker image (recommended)
 
-Images are multi-arch (`linux/amd64`, `linux/arm64`) and published to GHCR on every version tag:
+Images are multi-arch (`linux/amd64`, `linux/arm64`) and published to GHCR. Release tags publish `:latest` and the bare version; every server or web change on `main` publishes a pre-release `:edge` image, tagged with the next patch version plus `-dev.<commit>`:
 
 ```bash
 docker pull ghcr.io/ajthom90/bowtie:latest
 # or pin a release:
 docker pull ghcr.io/ajthom90/bowtie:0.1.0
+# or follow main (untested between releases):
+docker pull ghcr.io/ajthom90/bowtie:edge
 ```
 
 Compose (recommended for a permanent install):

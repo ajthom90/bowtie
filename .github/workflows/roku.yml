@@ -6,10 +6,12 @@ on:
     branches: [main]
     paths:
       - "roku/**"
+      - ".github/scripts/version.sh"
       - ".github/workflows/roku.yml"
   pull_request:
     paths:
       - "roku/**"
+      - ".github/scripts/version.sh"
       - ".github/workflows/roku.yml"
 
 jobs:
@@ -57,8 +59,17 @@ jobs:
           unzip -p out/bowtie-roku.zip manifest | grep -qx "bs_const=DEV_TOOLS=false"
           echo ZIP_OK
 
+      # Never a bare version outside a release (docs/dev/versioning.md); the
+      # manifest itself keeps the committed numbers.
+      - name: label zip
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          eval "$(../.github/scripts/version.sh | grep '^version=')"
+          cp out/bowtie-roku.zip "out/bowtie-roku-${version}.zip"
+
       - name: upload channel zip
         uses: actions/upload-artifact@v7
         with:
           name: bowtie-roku
-          path: roku/out/bowtie-roku.zip
+          path: roku/out/bowtie-roku-*.zip
