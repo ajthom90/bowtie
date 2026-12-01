@@ -37,6 +37,8 @@ struct PlayerView: View {
     @State private var isStartingSharePlay = false
     /// Survives channel changes here; gone when the player is.
     @State private var sleepTimer = SleepTimer()
+    /// iPhone Duo: the fold (partially open) and camera, when there are any.
+    @State private var foldLayout: FoldLayout?
 
     /// Stall retry backoff: 1s, 2s, 4s (3 attempts).
     private static let stallBackoffs: [Duration] = [
@@ -61,10 +63,12 @@ struct PlayerView: View {
                 },
                 onTap: { bumpChrome() }
             )
+            .foldVideoFrame(foldLayout)
             .ignoresSafeArea()
 
             if showChrome || isBlockingError {
                 chromeLayer
+                    .foldChromePadding(foldLayout)
                     .transition(.opacity)
             } else if let note = playerModel.weakSignalNote {
                 // Stays on screen while the signal is weak; with the chrome up
@@ -77,11 +81,14 @@ struct PlayerView: View {
                     .transition(.opacity)
             }
 
-            if case .stalled = playerModel.state {
-                stalledSpinner
-            } else if case .starting = playerModel.state {
-                stalledSpinner
+            Group {
+                if case .stalled = playerModel.state {
+                    stalledSpinner
+                } else if case .starting = playerModel.state {
+                    stalledSpinner
+                }
             }
+            .foldVideoPane(foldLayout)
 
             VStack(spacing: 8) {
                 if let left = playerModel.idlePromptRemaining {
@@ -108,7 +115,9 @@ struct PlayerView: View {
             }
             .padding(.bottom, 96)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .foldChromePadding(foldLayout)
         }
+        .readsFoldLayout($foldLayout)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .statusBarHidden(true)
@@ -272,8 +281,9 @@ struct PlayerView: View {
             }
         }
         .padding(.horizontal, 16)
-        // Below AVKit's own top row (full screen, AirPlay, mute).
-        .padding(.top, 64)
+        // Below AVKit's own top row (full screen, AirPlay, mute), which stays
+        // with the video on the other side of the fold when partially open.
+        .padding(.top, foldLayout?.fold == nil ? 64 : 16)
         .padding(.bottom, 10)
         .background(
             LinearGradient(
