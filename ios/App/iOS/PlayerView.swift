@@ -24,6 +24,9 @@ struct PlayerView: View {
     @State private var showAudioChoices = false
     @State private var isStopping = false
     @State private var hideChromeTask: Task<Void, Never>?
+    /// When the pending hide fires. A plain tap doesn't pull it earlier, so a
+    /// menu's longer delay survives the video tap that can come with it.
+    @State private var chromeHideDeadline: ContinuousClock.Instant?
     @State private var stallRetryTask: Task<Void, Never>?
     @State private var stallAttempt = 0
     @State private var indicatedBitrate: Double?
@@ -815,15 +818,26 @@ struct PlayerView: View {
         // Every tap lands here: it counts for "Still watching?".
         playerModel.noteActivity()
         showChrome = true
+        var deadline = ContinuousClock.now.advanced(by: delay)
+        if let pending = chromeHideDeadline, hideChromeTask != nil, pending > deadline {
+            deadline = pending
+        }
         hideChromeTask?.cancel()
-        guard !isBlockingError else { return }
+        guard !isBlockingError else {
+            hideChromeTask = nil
+            chromeHideDeadline = nil
+            return
+        }
+        chromeHideDeadline = deadline
         hideChromeTask = Task { @MainActor in
             do {
-                try await Task.sleep(for: delay)
+                try await Task.sleep(until: deadline, clock: .continuous)
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
+            hideChromeTask = nil
+            chromeHideDeadline = nil
             guard !isBlockingError else { return }
             withAnimation(.easeOut(duration: 0.25)) {
                 showChrome = false
