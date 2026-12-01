@@ -46,15 +46,19 @@ struct RootView: View {
     @State private var playerModel: PlayerModel?
     @State private var downloads = DownloadsManager.shared
     @State private var showDownloads = false
+    /// iPhone Duo: the fold, for the Connect and Sign in screens.
+    @State private var foldLayout: FoldLayout?
 
     var body: some View {
         Group {
             switch appModel.phase {
             case .connect:
                 ConnectView(appModel: appModel)
+                    .foldLeadingPane(foldLayout)
                     .overlay(alignment: .topTrailing) { offlineDownloadsButton }
             case .login:
                 LoginView(appModel: appModel)
+                    .foldLeadingPane(foldLayout)
                     .overlay(alignment: .topTrailing) { offlineDownloadsButton }
             case .checking:
                 CheckingView()
@@ -64,6 +68,13 @@ struct RootView: View {
                 } else {
                     CheckingView()
                 }
+            }
+        }
+        .background {
+            ZStack {
+                // Fills the other side of the fold when the column moves off it.
+                Theme.bg.ignoresSafeArea()
+                Color.clear.readsFoldLayout($foldLayout)
             }
         }
         .animation(.easeInOut(duration: 0.18), value: appModel.phase)
@@ -131,7 +142,7 @@ struct RootView: View {
                     DownloadsView(client: nil)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { showDownloads = false }
+                                DoneToolbarButton { showDownloads = false }
                             }
                         }
                 }

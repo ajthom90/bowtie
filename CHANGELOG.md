@@ -7,6 +7,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **iPhone Duo support in the iOS app.** With the phone partially open,
+  the live and recording players put the video on one side of the fold and
+  Bowtie's controls on the other. On the outer display the player controls
+  stay clear of the front camera. Toolbar buttons now carry icons, so they
+  still show when iPhone Duo runs bars down the side of the screen. Needs a
+  build with Xcode 27.1 or later; other iPhones and iPads are unchanged.
+
 ### Changed
 
 - **Server addresses without `http://` or `https://` try https first.** When
