@@ -517,6 +517,10 @@ struct PlayerView: View {
         Menu {
             // Choices are a ceiling: playback adapts below it.
             Text("The most this player will use")
+                // The menu's content appears when it opens (a tap gesture on
+                // a Menu never fires): keep the chrome, and so the menu, up
+                // longer, as the sleep timer and audio do.
+                .onAppear { bumpChrome(for: Self.menuOpenDelay) }
             Button {
                 Task { await playerModel.setProfile("") }
                 bumpChrome()
@@ -548,12 +552,6 @@ struct PlayerView: View {
             .background(Theme.raised.opacity(0.9))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
         }
-        // Opening the menu keeps the chrome (and so the menu) up for longer,
-        // as the sleep timer and audio do; without it the menu closed with
-        // the chrome after 3 seconds.
-        .simultaneousGesture(TapGesture().onEnded {
-            bumpChrome(for: Self.menuOpenDelay)
-        })
         .accessibilityLabel("Quality")
         .accessibilityValue(qualityLabel)
     }
