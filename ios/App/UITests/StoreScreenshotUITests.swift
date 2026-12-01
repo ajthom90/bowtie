@@ -65,10 +65,14 @@ final class StoreScreenshotUITests: XCTestCase {
         attach("04-downloads")
 
         // Back to the channel list for the guide search.
-        downloadsBar.buttons.firstMatch.tap()
-        XCTAssertTrue(recordingsBar.waitForExistence(timeout: 10), "did not come back to Recordings")
-        recordingsBar.buttons.firstMatch.tap()
-        XCTAssertTrue(channels.waitForExistence(timeout: 10), "channel list did not come back")
+        goBack(from: downloadsBar)
+        goBack(from: recordingsBar)
+        if !channels.waitForExistence(timeout: 10) {
+            // Relaunching lands on the channel list.
+            app.terminate()
+            app.launch()
+        }
+        XCTAssertTrue(channels.waitForExistence(timeout: 20), "channel list did not come back:\n\(app.debugDescription)")
 
         // Guide search. No playing video: App Review can object to recognizable
         // broadcast shows in screenshots.
@@ -93,6 +97,15 @@ final class StoreScreenshotUITests: XCTestCase {
         search.typeText("\n")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
         attach("02-search")
+    }
+
+    /// Taps the navigation bar's back button and waits for the bar to go.
+    private func goBack(from bar: XCUIElement) {
+        guard bar.exists else { return }
+        let back = bar.buttons["BackButton"].exists ? bar.buttons["BackButton"] : bar.buttons.firstMatch
+        back.tap()
+        let gone = NSPredicate(format: "exists == false")
+        _ = XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: bar)], timeout: 5)
     }
 
     /// Starts downloading a short finished recording.
