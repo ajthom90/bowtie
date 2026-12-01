@@ -178,7 +178,7 @@ accepts `-StoreIdentityName`, `-StorePublisher` and
 `-StorePublisherDisplayName` locally (or the same environment variables).
 Missing values skip Store packaging; sideload identities, signing and outputs
 stay the same. Both passes use `X.Y.Z.0` for a `vX.Y.Z` tag; the fourth part
-stays `0`. Non-tag CI builds use `0.0.<run>.0` and are for testing.
+stays `0`. Non-tag CI builds use `0.0.<run>.0` and are for testing; their files are labelled like `bowtie-windows-0.27.1-dev.abc1234.msixbundle` (see `.github/scripts/version.sh`).
 
 For each release:
 

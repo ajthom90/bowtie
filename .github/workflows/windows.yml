@@ -9,10 +9,12 @@ on:
     branches: [main]
     paths:
       - "windows/**"
+      - ".github/scripts/version.sh"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "windows/**"
+      - ".github/scripts/version.sh"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
   workflow_call:
@@ -70,26 +72,21 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v3
 
-      # Tags stamp their version (v0.11.0 → 0.11.0, package 0.11.0.0);
-      # other builds are 0.0.<run number>.
+      # .github/scripts/version.sh: tag v0.28.0 -> package 0.28.0, files
+      # labelled 0.28.0. Other builds are labelled <next>-dev.<sha> and get
+      # package version 0.0.<run number> (MSIX takes numbers only, and the
+      # Store can never mistake it for a release).
       - name: Version
-        shell: pwsh
+        shell: bash
         env:
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
-          $ref = $env:REF_NAME
-          if ($env:REF_TYPE -eq "tag" -and $ref -match '^v(\d+)\.(\d+)\.(\d+)([-+][0-9A-Za-z.-]+)?$') {
-            $version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
-            $label = $ref.Substring(1)
-          } else {
-            $version = "0.0.$env:RUN_NUMBER"
-            $label = "dev.$env:RUN_NUMBER"
-          }
-          "VERSION=$version" >> $env:GITHUB_ENV
-          "LABEL=$label" >> $env:GITHUB_ENV
-          Write-Host "Version $version, files labelled $label"
+          .github/scripts/version.sh > "$RUNNER_TEMP/version.env"
+          . "$RUNNER_TEMP/version.env"
+          echo "VERSION=${numeric:-0.0.$RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "LABEL=$version" >> "$GITHUB_ENV"
+          echo "Version ${numeric:-0.0.$RUN_NUMBER}, files labelled $version"
 
       # Signs with the WINDOWS_PFX_B64 / WINDOWS_PFX_PASSWORD secrets when set,
       # otherwise with a self-signed CN=Bowtie certificate made for this build.
