@@ -105,6 +105,23 @@ extension View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
+    /// For overlays that belong over the video (a loading spinner), laid out
+    /// in the safe area: centred on the video's side of the fold.
+    func foldVideoPane(_ layout: FoldLayout?) -> some View {
+        var width: CGFloat?
+        var height: CGFloat?
+        if let layout, let fold = layout.fold {
+            if layout.foldIsHorizontal {
+                height = fold.minY
+            } else {
+                width = fold.minX
+            }
+        }
+        // Centred in the pane; the whole view when there's no fold.
+        return frame(maxWidth: width ?? .infinity, maxHeight: height ?? .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
     /// For player chrome laid out in the safe area: past the fold when the
     /// phone is partially open, and clear of the camera on the outer display.
     func foldChromePadding(_ layout: FoldLayout?) -> some View {
@@ -120,17 +137,44 @@ extension View {
     }
 }
 
-/// "Done" for a sheet's toolbar, with an icon as well as the title: on
-/// iPhone Duo, sheet bars can run vertically down the side of the display,
-/// where items show as icons and title-only items go missing.
+/// "Done" for a sheet's toolbar. In a horizontal bar it reads "Done", as
+/// before. On iPhone Duo, sheet bars can run vertically down the side of the
+/// display, where items show as icons (title-only items go missing), so
+/// there it's an X.
 struct DoneToolbarButton: View {
     let action: () -> Void
+
+    /// Whole environment, because `toolbarVerticalEdge` only exists in the
+    /// iOS 27.1 SDK and a key path to it can't be named below that.
+    @Environment(\.self) private var environment
 
     var body: some View {
         Button(action: action) {
             Label("Done", systemImage: "xmark")
+                .labelStyle(DoneLabelStyle(isVertical: isInVerticalBar))
         }
         .tint(Theme.amber)
         .accessibilityLabel("Done")
+    }
+
+    private var isInVerticalBar: Bool {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) {
+            return environment.toolbarVerticalEdge != nil
+        }
+        #endif
+        return false
+    }
+}
+
+private struct DoneLabelStyle: LabelStyle {
+    let isVertical: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if isVertical {
+            configuration.icon
+        } else {
+            configuration.title
+        }
     }
 }

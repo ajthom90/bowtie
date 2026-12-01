@@ -81,11 +81,14 @@ struct PlayerView: View {
                     .transition(.opacity)
             }
 
-            if case .stalled = playerModel.state {
-                stalledSpinner
-            } else if case .starting = playerModel.state {
-                stalledSpinner
+            Group {
+                if case .stalled = playerModel.state {
+                    stalledSpinner
+                } else if case .starting = playerModel.state {
+                    stalledSpinner
+                }
             }
+            .foldVideoPane(foldLayout)
 
             VStack(spacing: 8) {
                 if let left = playerModel.idlePromptRemaining {
@@ -112,6 +115,7 @@ struct PlayerView: View {
             }
             .padding(.bottom, 96)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .foldChromePadding(foldLayout)
         }
         .readsFoldLayout($foldLayout)
         .navigationBarBackButtonHidden(true)
