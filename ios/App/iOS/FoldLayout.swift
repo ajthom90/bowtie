@@ -47,11 +47,27 @@ struct FoldLayout: Equatable, Sendable {
             }
         }
         var occlusion = EdgeInsets()
+        // The camera's `margins` come back zero, so inset from the edge the
+        // camera's frame is nearest, just far enough to clear it. With the
+        // status bar showing, the camera sits in the safe area and no region
+        // overlaps the view.
+        let bounds = CGRect(origin: .zero, size: size)
         for region in proxy.reservedRegions(kind: .occlusion) where region.isActive {
-            occlusion.top = max(occlusion.top, region.margins.top)
-            occlusion.leading = max(occlusion.leading, region.margins.leading)
-            occlusion.bottom = max(occlusion.bottom, region.margins.bottom)
-            occlusion.trailing = max(occlusion.trailing, region.margins.trailing)
+            let frame = region.frame.intersection(bounds)
+            guard !frame.isNull, !frame.isEmpty else { continue }
+            let distances: [(Edge, CGFloat)] = [
+                (.top, frame.minY),
+                (.leading, frame.minX),
+                (.bottom, size.height - frame.maxY),
+                (.trailing, size.width - frame.maxX),
+            ]
+            guard let nearest = distances.min(by: { $0.1 < $1.1 }) else { continue }
+            switch nearest.0 {
+            case .top: occlusion.top = max(occlusion.top, frame.maxY)
+            case .leading: occlusion.leading = max(occlusion.leading, frame.maxX)
+            case .bottom: occlusion.bottom = max(occlusion.bottom, size.height - frame.minY)
+            case .trailing: occlusion.trailing = max(occlusion.trailing, size.width - frame.minX)
+            }
         }
         if fold == nil, occlusion == EdgeInsets() {
             return nil
