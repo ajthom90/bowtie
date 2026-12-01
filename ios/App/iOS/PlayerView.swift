@@ -886,7 +886,8 @@ private struct PlayerContainer: UIViewControllerRepresentable {
         vc.player = bridge.player
         // Observe taps without taking them from AVKit, which uses them to show
         // its transport controls.
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        // Passive, so the Bowtie buttons over the video still get their taps.
+        let tap = PassiveTapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         vc.view.addGestureRecognizer(tap)
