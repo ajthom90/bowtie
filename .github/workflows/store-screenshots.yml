@@ -15,7 +15,10 @@ permissions:
 
 jobs:
   capture:
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner || 'macos-26' }}
+    env:
+      # Only the Duo entry pins an Xcode (27.2, for the Duo simulator runtime).
+      DEVELOPER_DIR: ${{ matrix.developer_dir }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -36,6 +39,17 @@ jobs:
             size: 2064x2752
             scheme: Bowtie
             only: BowtieUITests/StoreScreenshotUITests
+          # iPhone Duo: needs Xcode 27.2's Duo-only runtime (the normal iOS
+          # runtime refuses the Duo device type). Its App Store sizes aren't
+          # settled yet, so any size passes.
+          - folder: iphone-duo
+            device: '^iPhone Duo$'
+            size: any
+            scheme: Bowtie
+            only: BowtieUITests/StoreScreenshotUITests
+            runner: xcode-27
+            developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+            create: com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
           - folder: tv
             device: '^Apple TV 4K'
             size: 1920x1080,3840x2160
@@ -74,7 +88,12 @@ jobs:
       - name: Pick and boot the simulator
         env:
           PATTERN: ${{ matrix.device }}
+          CREATE: ${{ matrix.create }}
         run: |
+          [ -n "$DEVELOPER_DIR" ] || unset DEVELOPER_DIR
+          if [ -n "$CREATE" ] && ! xcrun simctl list devices available | grep -Eq "${PATTERN#^}"; then
+            xcrun simctl create "iPhone Duo" $CREATE
+          fi
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json, os, re, sys
           pattern = re.compile(os.environ['PATTERN'])
@@ -82,6 +101,9 @@ jobs:
               return [int(n) for n in re.findall(r'\d+', runtime.rsplit('.', 1)[-1])]
           hits = []
           for runtime, devices in json.load(sys.stdin)['devices'].items():
+              # Device-specific runtimes (like the Duo's) only fit their own device.
+              if 'Duo' not in os.environ['PATTERN'] and re.search(r'-iPhone\d', runtime):
+                  continue
               for d in devices:
                   if d.get('isAvailable') and pattern.search(d['name']):
                       hits.append((version(runtime), d['name'], d['udid']))
@@ -107,6 +129,7 @@ jobs:
           TEST_RUNNER_BOWTIE_UITEST_PASS: ${{ secrets.BOWTIE_UITEST_PASS }}
           TEST_RUNNER_BOWTIE_UITEST_SEARCH: news
         run: |
+          [ -n "$DEVELOPER_DIR" ] || unset DEVELOPER_DIR
           xcodebuild -project Bowtie.xcodeproj -scheme "${{ matrix.scheme }}" \
             -destination "id=$UDID" \
             -only-testing:"${{ matrix.only }}" \
@@ -119,6 +142,7 @@ jobs:
         env:
           SIZES: ${{ matrix.size }}
         run: |
+          [ -n "$DEVELOPER_DIR" ] || unset DEVELOPER_DIR
           out="$RUNNER_TEMP/export"
           mkdir -p "$out" "$RUNNER_TEMP/${{ matrix.folder }}"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/shots.xcresult" --output-path "$out"
@@ -140,7 +164,7 @@ jobs:
                   im.convert('RGB').save(os.path.join(dst, name + '.png'))
                   size = f'{im.width}x{im.height}'
                   print(name, size)
-                  if size not in sizes and name != 'sign-in-stuck':
+                  if 'any' not in sizes and size not in sizes and name != 'sign-in-stuck':
                       bad.append(f'{name} is {size}, not {os.environ["SIZES"]}')
           if bad:
               sys.exit('\n'.join(bad))
