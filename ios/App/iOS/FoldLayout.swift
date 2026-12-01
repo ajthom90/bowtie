@@ -30,6 +30,9 @@ struct FoldLayout: Equatable, Sendable {
     static let minimumPane: CGFloat = 140
 
     static func read(_ proxy: GeometryProxy) -> FoldLayout? {
+        // Reserved regions are in the iOS 27.1 SDK (Xcode 27.1, Swift 6.3);
+        // the GitHub CI runner's older Xcode builds without them.
+        #if compiler(>=6.3)
         guard #available(iOS 27.1, *) else { return nil }
         let size = proxy.size
         var fold: CGRect?
@@ -53,6 +56,9 @@ struct FoldLayout: Equatable, Sendable {
             return nil
         }
         return FoldLayout(fold: fold, occlusion: occlusion, safeArea: proxy.safeAreaInsets)
+        #else
+        return nil
+        #endif
     }
 }
 
