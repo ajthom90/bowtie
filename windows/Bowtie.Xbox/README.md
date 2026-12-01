@@ -154,6 +154,11 @@ part of the version: `v0.26.0` ships as `0.26.1000.0`. To publish it as a
 separate Store product instead, set `XBOX_STORE_IDENTITY_NAME` to that
 product's identity name; the offset is then dropped.
 
+Use the artifact from the Xbox run for the release tag (pushing a `v*` tag
+runs it), not one from a `main` build: those carry a dev version such as
+`0.0.1030.0`. The **bowtie-windows-store** artifact from the Release run is the
+desktop app only; it can't run on Xbox.
+
 To publish: open the product in Partner Center, start a new submission
 (**Update**), add the Xbox upload on **Packages** next to the desktop package
 and tick **Xbox**, add Xbox screenshots under **Store listings**, then submit.
