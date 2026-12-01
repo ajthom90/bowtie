@@ -9,38 +9,82 @@ name: App Store screenshots
 # internet), BOWTIE_UITEST_USER and BOWTIE_UITEST_PASS: the App Review account.
 on:
   workflow_dispatch:
+    inputs:
+      devices:
+        description: "Folders to retake, comma-separated (blank: all of iphone-6.9, iphone-6.3, ipad, iphone-duo, tv)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  # The device list, cut down to the folders asked for.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      devices: ${{ steps.pick.outputs.devices }}
+    steps:
+      - id: pick
+        env:
+          WANT: ${{ inputs.devices }}
+          ALL: |
+            - folder: iphone-6.9
+              device: '^iPhone [0-9]+ Pro Max$'
+              size: 1320x2868
+              scheme: Bowtie
+              only: BowtieUITests/StoreScreenshotUITests
+            - folder: iphone-6.3
+              device: '^iPhone [0-9]+ Pro$'
+              size: 1206x2622
+              scheme: Bowtie
+              only: BowtieUITests/StoreScreenshotUITests
+            - folder: ipad
+              device: '^iPad Pro 13-inch'
+              size: 2064x2752
+              scheme: Bowtie
+              only: BowtieUITests/StoreScreenshotUITests
+            # iPhone Duo: needs Xcode 27.2's Duo-only runtime (the normal iOS
+            # runtime refuses the Duo device type). Its App Store sizes aren't
+            # settled yet, so any size passes.
+            - folder: iphone-duo
+              device: '^iPhone Duo$'
+              size: any
+              scheme: Bowtie
+              only: BowtieUITests/StoreScreenshotUITests
+              runner: xcode-27
+              developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+              create: com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
+            - folder: tv
+              device: '^Apple TV 4K'
+              size: 1920x1080,3840x2160
+              scheme: BowtieTV
+              only: BowtieTVUITests/TVStoreScreenshotUITests
+        run: |
+          python3 - <<'EOF'
+          import json, os, yaml
+          devices = yaml.safe_load(os.environ['ALL'])
+          want = {w.strip() for w in os.environ['WANT'].split(',') if w.strip()}
+          if want:
+              unknown = want - {d['folder'] for d in devices}
+              if unknown:
+                  raise SystemExit(f'unknown devices: {sorted(unknown)}')
+              devices = [d for d in devices if d['folder'] in want]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('devices=' + json.dumps(devices) + '\n')
+          EOF
+
   capture:
-    runs-on: macos-26
+    needs: plan
+    runs-on: ${{ matrix.runner || 'macos-26' }}
+    env:
+      # Only the Duo entry pins an Xcode (27.2, for the Duo simulator runtime).
+      DEVELOPER_DIR: ${{ matrix.developer_dir }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - folder: iphone-6.9
-            device: '^iPhone [0-9]+ Pro Max$'
-            size: 1320x2868
-            scheme: Bowtie
-            only: BowtieUITests/StoreScreenshotUITests
-          - folder: iphone-6.3
-            device: '^iPhone [0-9]+ Pro$'
-            size: 1206x2622
-            scheme: Bowtie
-            only: BowtieUITests/StoreScreenshotUITests
-          - folder: ipad
-            device: '^iPad Pro 13-inch'
-            size: 2064x2752
-            scheme: Bowtie
-            only: BowtieUITests/StoreScreenshotUITests
-          - folder: tv
-            device: '^Apple TV 4K'
-            size: 1920x1080,3840x2160
-            scheme: BowtieTV
-            only: BowtieTVUITests/TVStoreScreenshotUITests
+        include: ${{ fromJSON(needs.plan.outputs.devices) }}
     defaults:
       run:
         working-directory: ios
@@ -74,7 +118,12 @@ jobs:
       - name: Pick and boot the simulator
         env:
           PATTERN: ${{ matrix.device }}
+          CREATE: ${{ matrix.create }}
         run: |
+          [ -n "$DEVELOPER_DIR" ] || unset DEVELOPER_DIR
+          if [ -n "$CREATE" ] && ! xcrun simctl list devices available | grep -Eq "${PATTERN#^}"; then
+            xcrun simctl create "iPhone Duo" $CREATE
+          fi
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json, os, re, sys
           pattern = re.compile(os.environ['PATTERN'])
@@ -82,6 +131,9 @@ jobs:
               return [int(n) for n in re.findall(r'\d+', runtime.rsplit('.', 1)[-1])]
           hits = []
           for runtime, devices in json.load(sys.stdin)['devices'].items():
+              # Device-specific runtimes (like the Duo's) only fit their own device.
+              if 'Duo' not in os.environ['PATTERN'] and re.search(r'-iPhone\d', runtime):
+                  continue
               for d in devices:
                   if d.get('isAvailable') and pattern.search(d['name']):
                       hits.append((version(runtime), d['name'], d['udid']))
@@ -107,6 +159,7 @@ jobs:
           TEST_RUNNER_BOWTIE_UITEST_PASS: ${{ secrets.BOWTIE_UITEST_PASS }}
           TEST_RUNNER_BOWTIE_UITEST_SEARCH: news
         run: |
+          [ -n "$DEVELOPER_DIR" ] || unset DEVELOPER_DIR
           xcodebuild -project Bowtie.xcodeproj -scheme "${{ matrix.scheme }}" \
             -destination "id=$UDID" \
             -only-testing:"${{ matrix.only }}" \
@@ -119,6 +172,7 @@ jobs:
         env:
           SIZES: ${{ matrix.size }}
         run: |
+          [ -n "$DEVELOPER_DIR" ] || unset DEVELOPER_DIR
           out="$RUNNER_TEMP/export"
           mkdir -p "$out" "$RUNNER_TEMP/${{ matrix.folder }}"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/shots.xcresult" --output-path "$out"
@@ -140,7 +194,7 @@ jobs:
                   im.convert('RGB').save(os.path.join(dst, name + '.png'))
                   size = f'{im.width}x{im.height}'
                   print(name, size)
-                  if size not in sizes and name != 'sign-in-stuck':
+                  if 'any' not in sizes and size not in sizes and name != 'sign-in-stuck':
                       bad.append(f'{name} is {size}, not {os.environ["SIZES"]}')
           if bad:
               sys.exit('\n'.join(bad))
@@ -153,8 +207,7 @@ jobs:
           path: ${{ runner.temp }}/${{ matrix.folder }}
           if-no-files-found: warn
 
-  # Commits the images to the store-screenshots branch (replaced on each run),
-  # so they can be reviewed and copied into docs/store/screenshots/apple/.
+  # Commits the images to the store-screenshots branch, so they can be reviewed and copied into docs/store/screenshots/apple/.
   publish:
     needs: capture
     if: always()
@@ -169,10 +222,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd shots
-          git init -q -b store-screenshots
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          # Retaken folders replace their old images; the others stay.
+          if git clone -q --depth 1 -b store-screenshots "$remote" branch; then :; else
+            git init -q -b store-screenshots branch
+          fi
+          for d in shots/*/; do
+            rm -rf "branch/$(basename "$d")"
+            cp -r "$d" "branch/$(basename "$d")"
+          done
+          cd branch
           git config user.name "github-actions[bot]"
           git config user.email "41898099+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "App Store screenshots from run ${{ github.run_id }} (${{ github.sha }})"
-          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" store-screenshots
+          git commit -q -m "App Store screenshots from run ${{ github.run_id }} (${{ github.sha }})" || exit 0
+          git push -q "$remote" store-screenshots
