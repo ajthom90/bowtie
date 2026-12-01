@@ -1,6 +1,6 @@
 ' Connect: a QR for setting the TV up from a phone (PairTask serves the page),
 ' or the address typed with StandardKeyboardDialog; /healthz validates (2s),
-' exact error copy. A phone-typed address is probed only while Connect is
+' https first and then http when no scheme was typed, exact error copy. A phone-typed address is probed only while Connect is
 ' showing; otherwise, or when the probe fails, the phone is told to try again.
 
 import "pkg:/source/lib/Registry.bs"
@@ -25,6 +25,8 @@ sub init()
     m.fromPair = false
     m.pendingId = ""
     m.pendingBase = ""
+    m.pendingRaw = ""
+    m.pendingCandidates = []
     m.urlText = ""
     m.dialog = invalid
     m.observedPair = invalid
@@ -210,9 +212,8 @@ end sub
 ' back only when the probe fails.
 sub submitUrl(raw as string, fromPair as boolean)
     if m.busy = true then return
-    normalized = normalizeServerUrl(raw, fromPair)
-    task = m.top.apiTask
-    if normalized = "" or task = invalid
+    candidates = serverCandidates(raw, fromPair)
+    if candidates.count() = 0 or m.top.apiTask = invalid
         m.errorLabel.text = CONNECT_ERROR
         if fromPair then reportPairFailed(raw)
         return
@@ -222,12 +223,20 @@ sub submitUrl(raw as string, fromPair as boolean)
     m.busy = true
     m.fromPair = fromPair
     m.errorLabel.text = ""
-    m.pendingBase = normalized
+    m.pendingRaw = raw
+    m.pendingCandidates = candidates
+    probeNextCandidate()
+end sub
+
+' Probe the most-preferred address not yet tried (https before http).
+sub probeNextCandidate()
+    base = m.pendingCandidates.shift()
+    m.pendingBase = base
     m.pendingId = "connect-healthz"
-    task.request = {
+    m.top.apiTask.request = {
         id: m.pendingId
         kind: "healthz"
-        params: { baseUrl: normalized }
+        params: { baseUrl: base }
     }
 end sub
 
@@ -237,6 +246,12 @@ sub onApiResponse()
     resp = task.response
     if resp = invalid then return
     if resp.id <> m.pendingId then return
+
+    ' No answer over https: try the same address over http.
+    if resp.ok <> true and m.pendingCandidates.count() > 0 and m.top.apiTask <> invalid
+        probeNextCandidate()
+        return
+    end if
 
     m.busy = false
     m.pendingId = ""
@@ -250,7 +265,7 @@ sub onApiResponse()
     else
         m.errorLabel.text = CONNECT_ERROR
         m.enterButton.setFocus(true)
-        if m.fromPair = true then reportPairFailed(m.pendingBase)
+        if m.fromPair = true then reportPairFailed(m.pendingRaw)
         ' A phone address that arrived during a typed check goes next.
         queued = m.queuedPair
         m.queuedPair = ""
@@ -259,8 +274,7 @@ sub onApiResponse()
 end sub
 
 ' A phone's address keeps the phone page's strict rules; one typed here keeps
-' the permissive rules Connect always had. "" when it isn't a server address.
-function normalizeServerUrl(raw as string, fromPair as boolean) as string
-    if fromPair then return bowtie.pair.normalizeServer(raw)
-    return bowtie.pair.normalizeTyped(raw)
+' the permissive rules Connect always had. [] when it isn't a server address.
+function serverCandidates(raw as string, fromPair as boolean) as object
+    return bowtie.pair.candidates(raw, fromPair)
 end function

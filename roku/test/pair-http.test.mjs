@@ -46,7 +46,8 @@ test('POST normalizes the address, submits it once and redirects to status', () 
     const out = run([req(post(`t=${T}&server=192.168.1.50%3A8400%2F`)), req(post(`t=${T}&server=other`))]);
     assert.equal(status(out.r[0]), 'HTTP/1.1 303 See Other');
     assert.equal(header(out.r[0], 'Location'), `/p/status?t=${T}`);
-    assert.equal(out.r[0].submitted, 'http://192.168.1.50:8400');
+    // No scheme typed: the TV tries https then http, so the address stays scheme-less.
+    assert.equal(out.r[0].submitted, '192.168.1.50:8400');
     assert.equal(out.r[1].submitted, '');
     assert.equal(out.state, 'connecting');
 });
@@ -83,8 +84,8 @@ test('connect failure shows the unreachable error and allows a retry', () => {
         req(get(`/p/status?t=${T}`)),
         req(post(`t=${T}&server=bowtie2.lan`)),
     ]);
-    assert.match(body(out.r[1]), /Couldn&#39;t reach a Bowtie server at http:\/\/bowtie\.lan\. Check the address and try again\./);
-    assert.equal(out.r[2].submitted, 'http://bowtie2.lan');
+    assert.match(body(out.r[1]), /Couldn&#39;t reach a Bowtie server at bowtie\.lan\. Check the address and try again\./);
+    assert.equal(out.r[2].submitted, 'bowtie2.lan');
 });
 
 test('HTML in the address is rejected and echoed escaped', () => {
@@ -267,10 +268,45 @@ test('linkUrl strips dashes and a trailing slash; duplicate form keys keep the f
     const sub = runBrs(LIB, `out.l = bowtie_pair_linkUrl("http://a.lan/bowtie", "BCDF-2345")`);
     assert.equal(sub.l, 'http://a.lan/bowtie/link?code=BCDF2345');
     const out = run([req(post(`t=${T}&server=first.lan&server=second.lan`))]);
-    assert.equal(out.r[0].submitted, 'http://first.lan');
+    assert.equal(out.r[0].submitted, 'first.lan');
 });
 
 test('an upper-case T parameter does not alias the token', () => {
     const { r } = run([req(get(`/p?T=${T}`))]);
     assert.equal(status(r[0]), 'HTTP/1.1 403 Forbidden');
+});
+
+test('an explicit scheme from the phone is kept', () => {
+    const out = run([req(post(`t=${T}&server=HTTPS%3A%2F%2Ftv.local%3A443%2F`))]);
+    assert.equal(out.r[0].submitted, 'https://tv.local:443');
+});
+
+test('candidates: https then http without a scheme, as given with one', () => {
+    const cases = ['192.168.1.50:8400/', ' Bowtie.lan ', 'http://x:8400', 'HTTPS://tv.local', 'bad host', 'ftp://x', ''];
+    const got = runBrs(LIB, `
+        out.strict = []
+        out.typed = []
+        for each c in [${cases.map(lit).join(', ')}]
+            out.strict.push(bowtie_pair_candidates(c, true))
+            out.typed.push(bowtie_pair_candidates(c, false))
+        end for
+        out.nas = bowtie_pair_candidates("my_nas:8400", false)
+        out.rejected = bowtie_pair_candidates("my_nas:8400", true).count()
+    `);
+    assert.deepEqual(got.strict, [
+        ['https://192.168.1.50:8400', 'http://192.168.1.50:8400'],
+        ['https://Bowtie.lan', 'http://Bowtie.lan'],
+        ['http://x:8400'],
+        ['https://tv.local'],
+        [], [], [],
+    ]);
+    assert.deepEqual(got.typed.slice(0, 4), [
+        ['https://192.168.1.50:8400', 'http://192.168.1.50:8400'],
+        ['https://Bowtie.lan', 'http://Bowtie.lan'],
+        ['http://x:8400'],
+        ['HTTPS://tv.local'],
+    ]);
+    assert.deepEqual(got.typed.slice(5), [[], []]); // ftp, empty
+    assert.deepEqual(got.nas, ['https://my_nas:8400', 'http://my_nas:8400']);
+    assert.equal(got.rejected, 0);
 });

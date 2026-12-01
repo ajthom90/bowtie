@@ -43,7 +43,10 @@ class PairingSession(val token: String = newToken()) {
 
     private var badTokens = 0
 
-    /** Returns the response and, when a new address was accepted, that normalized address. */
+    /**
+     * Returns the response and, when a new address was accepted, that normalized address
+     * (scheme-less when the phone typed no scheme).
+     */
     @Synchronized
     fun handle(parse: Parse): Pair<PairingResponse, String?> {
         if (state == State.Closed) return forbidden()
@@ -109,7 +112,9 @@ class PairingSession(val token: String = newToken()) {
         if (url == null || !url.host.all { it.isLetterOrDigit() || it in ".-:" }) {
             return html(200, PairingPage.form(token, PairingPage.BAD_ADDRESS, raw)) to null
         }
-        val address = url.toString().removeSuffix("/")
+        // Without a scheme the TV tries https then http, so keep the address scheme-less.
+        val normalized = url.toString().removeSuffix("/")
+        val address = if (raw.contains("://")) normalized else normalized.removePrefix("http://")
         state = State.Connecting(address)
         return redirect(statusPath()) to address
     }

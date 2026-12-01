@@ -64,6 +64,8 @@ namespace bowtie.pair
                 if address = ""
                     return bowtie.pair.done(bowtie.pair.html(200, bowtie.pair.form(token, "Enter an address like http://192.168.1.50:8400.", server)), "", false)
                 end if
+                ' Without a scheme the TV tries https then http, so keep it scheme-less.
+                if Instr(1, server, "://") = 0 then address = Mid(address, Len("http://") + 1)
                 session.state = "connecting"
                 session.address = address
                 session.message = ""
@@ -146,6 +148,25 @@ namespace bowtie.pair
         end if
         if rest = "" then return ""
         return trimmed
+    end function
+
+    ' The addresses to probe for raw: just its normalized form when it names a
+    ' scheme, otherwise https first and then http. strict picks normalizeServer
+    ' (a phone's address) over normalizeTyped. [] when it isn't an address.
+    function candidates(raw as string, strict as boolean) as object
+        trimmed = raw.Trim()
+        prefixes = ["https://", "http://"]
+        if Instr(1, trimmed, "://") > 0 then prefixes = [""]
+        list = []
+        for each prefix in prefixes
+            if strict
+                url = bowtie.pair.normalizeServer(prefix + trimmed)
+            else
+                url = bowtie.pair.normalizeTyped(prefix + trimmed)
+            end if
+            if url <> "" then list.push(url)
+        end for
+        return list
     end function
 
     ' "192.168.1.50:8400/" -> "http://192.168.1.50:8400". "" when invalid: only

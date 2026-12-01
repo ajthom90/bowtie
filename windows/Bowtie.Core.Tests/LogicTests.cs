@@ -41,6 +41,49 @@ public class ServerUrlTests
         Assert.True(await ServerUrl.ValidateAsync(new Uri("http://host/"), ok.Client()));
         Assert.False(await ServerUrl.ValidateAsync(new Uri("http://host/"), new FakeServer().Client()));
     }
+
+    [Fact]
+    public void Candidates_try_https_then_http_only_without_a_scheme()
+    {
+        Assert.Equal(
+            new[] { "https://host:8400/", "http://host:8400/" },
+            ServerUrl.Candidates(" host:8400/ ").Select(u => u.AbsoluteUri));
+        Assert.Equal(new[] { "http://host:8400/" }, ServerUrl.Candidates("http://host:8400").Select(u => u.AbsoluteUri));
+        Assert.Equal(new[] { "https://host/" }, ServerUrl.Candidates("https://host").Select(u => u.AbsoluteUri));
+        Assert.Empty(ServerUrl.Candidates("  "));
+        Assert.Empty(ServerUrl.Candidates("ftp://host"));
+    }
+
+    [Theory]
+    [InlineData(true, true, "https://host:8400/")]
+    [InlineData(true, false, "https://host:8400/")]
+    [InlineData(false, true, "http://host:8400/")]
+    [InlineData(false, false, null)]
+    public async Task Resolve_prefers_https(bool https, bool http, string? expected)
+    {
+        var url = await ServerUrl.ResolveAsync("host:8400", (u, _) => Task.FromResult(u.Scheme == "https" ? https : http));
+        Assert.Equal(expected, url?.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Resolve_waits_for_a_slow_https_answer_and_keeps_an_explicit_scheme()
+    {
+        var url = await ServerUrl.ResolveAsync("host", async (u, ct) =>
+        {
+            if (u.Scheme == "https") await Task.Delay(100, ct);
+            return true;
+        });
+        Assert.Equal("https://host/", url?.AbsoluteUri);
+
+        var probed = new List<string>();
+        var explicitHttp = await ServerUrl.ResolveAsync("http://host", (u, _) =>
+        {
+            probed.Add(u.AbsoluteUri);
+            return Task.FromResult(true);
+        });
+        Assert.Equal("http://host/", explicitHttp?.AbsoluteUri);
+        Assert.Equal(new[] { "http://host/" }, probed);
+    }
 }
 
 public class GuideLogicTests

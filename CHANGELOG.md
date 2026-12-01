@@ -16,6 +16,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   still show when iPhone Duo runs bars down the side of the screen. Needs a
   build with Xcode 27.1 or later; other iPhones and iPads are unchanged.
 
+### Changed
+
+- **Server addresses without `http://` or `https://` try https first.** When
+  you type an address like `bowtie.example.com` or `192.168.1.50:8400` in the
+  iPhone, iPad, Apple TV, Mac, Android, Android TV, Windows, Xbox or Roku app,
+  or on the phone page for setting up a TV, the app checks the server over
+  both https and http and uses https when it answers, falling back to http
+  otherwise. An address typed with a scheme is used exactly as typed.
+
 ## [0.27.0] — 2026-11-30
 
 ### Added

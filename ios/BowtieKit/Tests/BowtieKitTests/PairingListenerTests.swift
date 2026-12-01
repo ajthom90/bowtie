@@ -27,8 +27,8 @@ final class PairingListenerTests: XCTestCase {
         let t = "0123456789abcdef01234567"
         let session = PairingSession(token: t)
         let submitted = expectation(description: "submit")
-        let listener = PairingListener(session: session, queue: .main) { url in
-            XCTAssertEqual(url.absoluteString, "http://bowtie.lan:8400"); submitted.fulfill()
+        let listener = PairingListener(session: session, queue: .main) { address in
+            XCTAssertEqual(address, "bowtie.lan:8400"); submitted.fulfill()
         }
         let port: UInt16 = try await withCheckedThrowingContinuation { c in
             listener.start { p in p.map { c.resume(returning: $0) } ?? c.resume(throwing: URLError(.cannotConnectToHost)) }
@@ -68,6 +68,25 @@ final class PairingListenerTests: XCTestCase {
         XCTAssertTrue(ready.contains("Location: http://bowtie.lan:8400/link?code=BCDF2345\r\n"))
         c.stop()
         XCTAssertNil(c.pairURL)
+    }
+
+    @MainActor
+    func testCoordinatorRedirectsForTheSchemeTheTVPicked() async throws {
+        var connected: [String] = []
+        let c = PairingCoordinator(connect: { connected.append($0); return true }, host: { "127.0.0.1" })
+        c.start()
+        for _ in 0..<50 where c.pairURL == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        let pair = try XCTUnwrap(c.pairURL)
+        let port = UInt16(pair.port!)
+        let token = URLComponents(url: pair, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "t" }!.value!
+        let body = "t=\(token)&server=bowtie.lan%3A8400"
+        _ = try await exchange(port: port, parts: ["POST /p HTTP/1.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"])
+        for _ in 0..<50 where connected.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(connected, ["bowtie.lan:8400"])
+        c.codeIssued(server: URL(string: "https://bowtie.lan:8400")!, userCode: "BCDF-2345")
+        let ready = try await exchange(port: port, parts: ["GET /p/status?t=\(token) HTTP/1.1\r\n\r\n"])
+        XCTAssertTrue(ready.contains("Location: https://bowtie.lan:8400/link?code=BCDF2345\r\n"))
+        c.stop()
     }
 
     @MainActor

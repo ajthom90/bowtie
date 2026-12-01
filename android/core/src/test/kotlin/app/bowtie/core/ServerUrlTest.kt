@@ -106,4 +106,46 @@ class ServerUrlTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun candidates_withoutScheme_tryHttpsThenHttp() {
+        assertEquals(
+            listOf("https://host:8400/", "http://host:8400/"),
+            ServerUrl.candidates(" host:8400/ ").map { it.toString() },
+        )
+        assertEquals(listOf("http://host:8400/"), ServerUrl.candidates("http://host:8400").map { it.toString() })
+        assertEquals(listOf("https://host/"), ServerUrl.candidates("https://host").map { it.toString() })
+        assertTrue(ServerUrl.candidates("  ").isEmpty())
+        assertTrue(ServerUrl.candidates("ftp://host").isEmpty())
+    }
+
+    @Test
+    fun resolve_prefersHttps() = runBlocking {
+        for ((answers, expected) in listOf(
+            setOf("https", "http") to "https://host:8400/",
+            setOf("https") to "https://host:8400/",
+            setOf("http") to "http://host:8400/",
+            emptySet<String>() to null,
+        )) {
+            val url = ServerUrl.resolve("host:8400") { it.scheme in answers }
+            assertEquals(expected, url?.toString())
+        }
+    }
+
+    @Test
+    fun resolve_waitsForSlowHttps_andKeepsExplicitScheme() = runBlocking {
+        val slowHttps = ServerUrl.resolve("host") {
+            if (it.isHttps) kotlinx.coroutines.delay(100)
+            true
+        }
+        assertEquals("https://host/", slowHttps?.toString())
+
+        val probed = mutableListOf<String>()
+        val explicit = ServerUrl.resolve("http://host") {
+            probed += it.toString()
+            true
+        }
+        assertEquals("http://host/", explicit?.toString())
+        assertEquals(listOf("http://host/"), probed)
+    }
 }

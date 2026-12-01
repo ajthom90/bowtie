@@ -6,8 +6,9 @@ import Security
 public final class PairingSession: @unchecked Sendable {
     public enum State: Equatable {
         case waiting
-        case connecting(URL)
-        case failed(URL, String)
+        /// The address as the phone gave it: scheme-less when it typed no scheme.
+        case connecting(String)
+        case failed(String, String)
         case ready(URL)
         case closed
     }
@@ -41,7 +42,7 @@ public final class PairingSession: @unchecked Sendable {
         return URL(string: server.absoluteString + "/link?code=" + code)
     }
 
-    public func handle(_ parse: PairingParse) -> (PairingResponse, submitted: URL?) {
+    public func handle(_ parse: PairingParse) -> (PairingResponse, submitted: String?) {
         if state == .closed { return (PairingPage.expired(), nil) }
         let request: HTTPRequest
         switch parse {
@@ -67,9 +68,9 @@ public final class PairingSession: @unchecked Sendable {
         return request.path == "/p" ? showForm(statusPath: statusPath) : showStatus()
     }
 
-    public func connectFailed(_ address: URL) {
+    public func connectFailed(_ address: String) {
         guard case .connecting(let current) = state, current == address else { return }
-        state = .failed(address, "Couldn't reach a Bowtie server at \(address.absoluteString). Check the address and try again.")
+        state = .failed(address, "Couldn't reach a Bowtie server at \(address). Check the address and try again.")
     }
 
     public func codeIssued(_ link: URL) {
@@ -85,20 +86,23 @@ public final class PairingSession: @unchecked Sendable {
 
     // MARK: - Routes
 
-    private func showForm(statusPath: String) -> (PairingResponse, submitted: URL?) {
+    private func showForm(statusPath: String) -> (PairingResponse, submitted: String?) {
         switch state {
         case .waiting: return (PairingPage.form(token: token), nil)
-        case .failed(let address, let message): return (PairingPage.form(token: token, error: message, value: address.absoluteString), nil)
+        case .failed(let address, let message): return (PairingPage.form(token: token, error: message, value: address), nil)
         default: return (PairingPage.redirect(statusPath), nil)
         }
     }
 
-    private func submit(_ raw: String, statusPath: String) -> (PairingResponse, submitted: URL?) {
+    private func submit(_ raw: String, statusPath: String) -> (PairingResponse, submitted: String?) {
         switch state {
         case .waiting, .failed:
-            guard let address = ServerURL.normalize(raw) else {
+            guard let url = ServerURL.normalize(raw) else {
                 return (PairingPage.form(token: token, error: "Enter an address like http://192.168.1.50:8400.", value: raw), nil)
             }
+            // Without a scheme the TV tries https then http, so keep the address scheme-less.
+            let normalized = url.absoluteString
+            let address = raw.contains("://") || !normalized.hasPrefix("http://") ? normalized : String(normalized.dropFirst("http://".count))
             state = .connecting(address)
             return (PairingPage.redirect(statusPath), address)
         default:
@@ -106,10 +110,10 @@ public final class PairingSession: @unchecked Sendable {
         }
     }
 
-    private func showStatus() -> (PairingResponse, submitted: URL?) {
+    private func showStatus() -> (PairingResponse, submitted: String?) {
         switch state {
         case .connecting: return (PairingPage.waiting(token: token), nil)
-        case .failed(let address, let message): return (PairingPage.form(token: token, error: message, value: address.absoluteString), nil)
+        case .failed(let address, let message): return (PairingPage.form(token: token, error: message, value: address), nil)
         case .ready(let link): return (PairingPage.redirect(link.absoluteString), nil)
         default: return (PairingPage.redirect("/p?t=\(token)"), nil)
         }

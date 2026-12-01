@@ -26,7 +26,7 @@ class PairingSessionTest {
         val (r, sub) = s.handle(post("t=$t&server=192.168.1.50%3A8400%2F"))
         assertEquals(303, r.status)
         assertEquals("/p/status?t=$t", header(r, "Location"))
-        assertEquals("http://192.168.1.50:8400", sub)
+        assertEquals("192.168.1.50:8400", sub)
         assertNull(s.handle(post("t=$t&server=other")).second)
     }
 
@@ -64,8 +64,10 @@ class PairingSessionTest {
         val sub = s.handle(post("t=$t&server=bowtie.lan")).second!!
         s.connectFailed(sub)
         val page = text(s.handle(get("/p/status?t=$t")).first)
-        assertTrue(page.contains("Couldn&#39;t reach a Bowtie server at http://bowtie.lan. Check the address and try again."))
-        assertEquals("http://bowtie2.lan", s.handle(post("t=$t&server=bowtie2.lan")).second)
+        assertTrue(page.contains("Couldn&#39;t reach a Bowtie server at bowtie.lan. Check the address and try again."))
+        assertEquals("bowtie2.lan", s.handle(post("t=$t&server=bowtie2.lan")).second)
+        s.connectFailed("bowtie2.lan")
+        assertEquals("http://bowtie3.lan", s.handle(post("t=$t&server=http%3A%2F%2Fbowtie3.lan%2F")).second)
     }
 
     @Test fun htmlInAddressIsRejectedAndEscaped() {

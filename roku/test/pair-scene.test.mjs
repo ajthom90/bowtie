@@ -36,10 +36,13 @@ test('Connect no longer opens the keyboard by itself and offers typing as a butt
     assert.doesNotMatch(bs, /onOpenKeyboardTimer/);
     assert.match(read('components/ConnectScene.xml'), /text="Type the address instead"/);
     // A phone's address gets the strict rules; one typed on the TV the ones it always had.
-    const normalize = body(bs, 'function normalizeServerUrl(');
-    assert.match(normalize, /if fromPair then return bowtie\.pair\.normalizeServer\(raw\)/);
-    assert.match(normalize, /return bowtie\.pair\.normalizeTyped\(raw\)/);
-    assert.match(body(bs, 'sub submitUrl('), /normalizeServerUrl\(raw, fromPair\)/);
+    assert.match(body(bs, 'function serverCandidates('), /return bowtie\.pair\.candidates\(raw, fromPair\)/);
+    assert.match(body(bs, 'sub submitUrl('), /serverCandidates\(raw, fromPair\)/);
+    // No scheme: https first, then http once https fails; the phone hears back about what it sent.
+    const response = body(bs, 'sub onApiResponse()');
+    assert.match(response, /if resp\.ok <> true and m\.pendingCandidates\.count\(\) > 0[^\n]*\n\s+probeNextCandidate\(\)\n\s+return/);
+    assert.match(response, /reportPairFailed\(m\.pendingRaw\)/);
+    assert.match(body(bs, 'sub probeNextCandidate()'), /m\.pendingCandidates\.shift\(\)/);
 });
 
 test('Connect shows the pairing copy', () => {

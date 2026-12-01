@@ -27,7 +27,7 @@ final class PairingSessionTests: XCTestCase {
         let (r, sub) = s.handle(post("t=\(t)&server=192.168.1.50%3A8400%2F"))
         XCTAssertEqual(r.status, 303)
         XCTAssertEqual(header(r, "Location"), "/p/status?t=\(t)")
-        XCTAssertEqual(sub?.absoluteString, "http://192.168.1.50:8400")
+        XCTAssertEqual(sub, "192.168.1.50:8400")
         XCTAssertNil(s.handle(post("t=\(t)&server=other")).submitted)
     }
 
@@ -68,8 +68,10 @@ final class PairingSessionTests: XCTestCase {
         let (_, sub) = s.handle(post("t=\(t)&server=bowtie.lan"))
         s.connectFailed(sub!)
         let page = text(s.handle(get("/p/status?t=\(t)")).0)
-        XCTAssertTrue(page.contains("Couldn&#39;t reach a Bowtie server at http://bowtie.lan. Check the address and try again."))
-        XCTAssertEqual(s.handle(post("t=\(t)&server=bowtie2.lan")).submitted?.absoluteString, "http://bowtie2.lan")
+        XCTAssertTrue(page.contains("Couldn&#39;t reach a Bowtie server at bowtie.lan. Check the address and try again."))
+        XCTAssertEqual(s.handle(post("t=\(t)&server=bowtie2.lan")).submitted, "bowtie2.lan")
+        s.connectFailed("bowtie2.lan")
+        XCTAssertEqual(s.handle(post("t=\(t)&server=http%3A%2F%2Fbowtie3.lan%2F")).submitted, "http://bowtie3.lan")
     }
 
     func testHTMLInAddressIsRejectedAndEscaped() {
