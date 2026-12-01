@@ -7,6 +7,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.0] — 2026-12-01
+
 ### Added
 
 - **iPhone Duo support in the iOS app.** With the phone partially open,
@@ -21,7 +23,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 - **Player buttons work again on iOS 27.** Done, the sleep timer, quality
   and info in the live and recording players ignored taps (the player's
-  tap watcher took them), so the player couldn't be closed.
+  tap watcher took them), so the player couldn't be closed. The Quality
+  menu also no longer closes by itself after 3 seconds.
 
 ### Changed
 

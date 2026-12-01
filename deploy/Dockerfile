@@ -33,7 +33,7 @@ COPY --from=web /src/server/internal/web/dist ./internal/web/dist
 
 ENV CGO_ENABLED=0
 # Release builds pass the tag (sans "v"); local builds keep the dev default.
-ARG VERSION=0.27.0-dev
+ARG VERSION=0.28.0-dev
 RUN go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /bowtie ./cmd/bowtie
 
 # ---------------------------------------------------------------------------
