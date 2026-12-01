@@ -68,7 +68,7 @@ public static class ServerUrl
             {
                 return await isServer(url, cts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested && !ct.IsCancellationRequested)
+            catch (Exception) when (cts.IsCancellationRequested && !ct.IsCancellationRequested)
             {
                 return false; // a preferred address already answered
             }

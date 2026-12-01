@@ -83,6 +83,16 @@ object ServerUrl {
             .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            // Any failure is "not a server": OkHttp rethrows non-IO errors on its dispatcher thread.
+            .addInterceptor { chain ->
+                try {
+                    chain.proceed(chain.request())
+                } catch (e: IOException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw IOException(e)
+                }
+            }
             .build()
         val call = timed.newCall(request)
         return suspendCancellableCoroutine { cont ->
