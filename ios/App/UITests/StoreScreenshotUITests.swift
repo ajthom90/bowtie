@@ -79,8 +79,18 @@ final class StoreScreenshotUITests: XCTestCase {
         for _ in 0..<3 where !app.keyboards.firstMatch.waitForExistence(timeout: 3) {
             search.tap()
         }
-        // Return submits the search and puts the keyboard away.
-        search.typeText((env["BOWTIE_UITEST_SEARCH"] ?? "news") + "\n")
+        // Return submits the search and puts the keyboard away. Typing can
+        // drop keys on a busy simulator, so check and type again.
+        let query = env["BOWTIE_UITEST_SEARCH"] ?? "news"
+        for _ in 0..<3 {
+            search.typeText(query)
+            if (search.value as? String) == query { break }
+            let clear = search.buttons.firstMatch
+            if clear.exists { clear.tap() }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        XCTAssertEqual(search.value as? String, query, "could not type the search")
+        search.typeText("\n")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
         attach("02-search")
     }

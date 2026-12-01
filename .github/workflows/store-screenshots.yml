@@ -68,6 +68,11 @@ jobs:
 
       # Newest runtime's simulator whose name matches; never a hard-coded name
       # (runner images change their simulators).
+      # Simulators take the Mac's time zone; the listings should read in the
+      # server's local time, not UTC.
+      - name: Set the time zone
+        run: sudo systemsetup -settimezone America/Chicago
+
       - name: Pick and boot the simulator
         env:
           PATTERN: ${{ matrix.device }}
