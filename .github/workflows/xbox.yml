@@ -9,6 +9,9 @@ name: Xbox
 on:
   push:
     branches: [main]
+    # Release tags build the versioned Store upload (v0.28.0 → 0.28.1000.0).
+    # Path filters don't apply to tag pushes, so every tag builds.
+    tags: ["v*"]
     paths:
       - "windows/Bowtie.Core/**"
       - "windows/Bowtie.Xbox/**"
