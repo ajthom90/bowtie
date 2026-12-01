@@ -48,7 +48,7 @@ final class StoreScreenshotUITests: XCTestCase {
         attach("03-recordings")
 
         downloadARecording()
-        recordingsBar.buttons["Downloads"].tap()
+        barButton(recordingsBar, "Downloads").tap()
         let downloadsBar = app.navigationBars["Downloads"]
         XCTAssertTrue(downloadsBar.waitForExistence(timeout: 10), "no Downloads screen")
         // The server converts the recording to MP4 first, then it downloads.
@@ -99,11 +99,18 @@ final class StoreScreenshotUITests: XCTestCase {
         attach("02-search")
     }
 
+    /// A navigation bar button by label or identifier. On iOS 27 some bar
+    /// buttons report as Other rather than Button, so fall back to any type.
+    private func barButton(_ bar: XCUIElement, _ name: String) -> XCUIElement {
+        let button = bar.buttons[name]
+        return button.exists ? button : bar.descendants(matching: .any)[name].firstMatch
+    }
+
     /// Taps the navigation bar's back button and waits for the bar to go.
     private func goBack(from bar: XCUIElement) {
         guard bar.exists else { return }
-        let back = bar.buttons["BackButton"].exists ? bar.buttons["BackButton"] : bar.buttons.firstMatch
-        back.tap()
+        let back = barButton(bar, "BackButton")
+        (back.exists ? back : bar.buttons.firstMatch).tap()
         let gone = NSPredicate(format: "exists == false")
         _ = XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: bar)], timeout: 5)
     }
