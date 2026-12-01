@@ -519,12 +519,14 @@ struct PlayerView: View {
             Text("The most this player will use")
             Button {
                 Task { await playerModel.setProfile("") }
+                bumpChrome()
             } label: {
                 labelRow(title: "Auto", selected: playerModel.selectedProfile.isEmpty)
             }
             ForEach(GuideLogic.allowedProfiles(maxQuality: maxQuality), id: \.self) { profile in
                 Button {
                     Task { await playerModel.setProfile(profile) }
+                    bumpChrome()
                 } label: {
                     labelRow(
                         title: profile.capitalized,
@@ -546,6 +548,12 @@ struct PlayerView: View {
             .background(Theme.raised.opacity(0.9))
             .clipShape(RoundedRectangle(cornerRadius: Theme.cornerRadius, style: .continuous))
         }
+        // Opening the menu keeps the chrome (and so the menu) up for longer,
+        // as the sleep timer and audio do; without it the menu closed with
+        // the chrome after 3 seconds.
+        .simultaneousGesture(TapGesture().onEnded {
+            bumpChrome(for: Self.menuOpenDelay)
+        })
         .accessibilityLabel("Quality")
         .accessibilityValue(qualityLabel)
     }
