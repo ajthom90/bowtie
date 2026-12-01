@@ -30,9 +30,10 @@ struct FoldLayout: Equatable, Sendable {
     static let minimumPane: CGFloat = 140
 
     static func read(_ proxy: GeometryProxy) -> FoldLayout? {
-        // Reserved regions are in the iOS 27.1 SDK (Xcode 27.1, Swift 6.3);
-        // the GitHub CI runner's older Xcode builds without them.
-        #if compiler(>=6.3)
+        // Reserved regions are in the iOS 27.1 SDK. Swift 6.4 first shipped
+        // with Xcode 27.0, so this excludes every Xcode 26 and older (such as
+        // the GitHub CI runner's); only Xcode 27.0 itself can't build it.
+        #if compiler(>=6.4)
         guard #available(iOS 27.1, *) else { return nil }
         let size = proxy.size
         var fold: CGRect?
@@ -89,6 +90,19 @@ extension View {
         }
         return frame(width: width, height: height)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// For a single-column screen (Connect, Sign in): with the phone
+    /// partially open like a book, the column moves to the leading side of
+    /// the fold instead of straddling it. Read the layout from a view
+    /// outside this one (it changes this view's frame).
+    func foldLeadingPane(_ layout: FoldLayout?) -> some View {
+        var width: CGFloat?
+        if let layout, let fold = layout.fold, !layout.foldIsHorizontal {
+            width = fold.minX
+        }
+        return frame(width: width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     /// For player chrome laid out in the safe area: past the fold when the
