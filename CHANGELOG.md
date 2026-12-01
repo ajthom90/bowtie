@@ -15,6 +15,13 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   stay clear of the front camera. Toolbar buttons now carry icons, so they
   still show when iPhone Duo runs bars down the side of the screen. Needs a
   build with Xcode 27.1 or later; other iPhones and iPads are unchanged.
+  Continue watching cards no longer run under iPhone Duo's side bar.
+
+### Fixed
+
+- **Player buttons work again on iOS 27.** Done, the sleep timer, quality
+  and info in the live and recording players ignored taps (the player's
+  tap watcher took them), so the player couldn't be closed.
 
 ### Changed
 

@@ -8,6 +8,9 @@ struct RecordingPlayerView: View {
     @State private var controller: RecordingPlayerController
     @State private var showChrome = true
     @State private var hideChromeTask: Task<Void, Never>?
+    /// When the pending hide fires. A plain tap doesn't pull it earlier, so a
+    /// menu's longer delay survives the video tap that can come with it.
+    @State private var chromeHideDeadline: ContinuousClock.Instant?
     @State private var sleepTimer = SleepTimer()
     /// iPhone Duo: the fold (partially open) and camera, when there are any.
     @State private var foldLayout: FoldLayout?
@@ -144,13 +147,20 @@ struct RecordingPlayerView: View {
 
     private func bumpChrome(for delay: Duration = Self.chromeHideDelay) {
         showChrome = true
+        var deadline = ContinuousClock.now.advanced(by: delay)
+        if let pending = chromeHideDeadline, hideChromeTask != nil, pending > deadline {
+            deadline = pending
+        }
         hideChromeTask?.cancel()
+        chromeHideDeadline = deadline
         hideChromeTask = Task { @MainActor in
             do {
-                try await Task.sleep(for: delay)
+                try await Task.sleep(until: deadline, clock: .continuous)
             } catch {
                 return
             }
+            hideChromeTask = nil
+            chromeHideDeadline = nil
             showChrome = false
         }
     }

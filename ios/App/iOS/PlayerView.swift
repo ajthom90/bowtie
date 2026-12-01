@@ -24,6 +24,9 @@ struct PlayerView: View {
     @State private var showAudioChoices = false
     @State private var isStopping = false
     @State private var hideChromeTask: Task<Void, Never>?
+    /// When the pending hide fires. A plain tap doesn't pull it earlier, so a
+    /// menu's longer delay survives the video tap that can come with it.
+    @State private var chromeHideDeadline: ContinuousClock.Instant?
     @State private var stallRetryTask: Task<Void, Never>?
     @State private var stallAttempt = 0
     @State private var indicatedBitrate: Double?
@@ -514,14 +517,20 @@ struct PlayerView: View {
         Menu {
             // Choices are a ceiling: playback adapts below it.
             Text("The most this player will use")
+                // The menu's content appears when it opens (a tap gesture on
+                // a Menu never fires): keep the chrome, and so the menu, up
+                // longer, as the sleep timer and audio do.
+                .onAppear { bumpChrome(for: Self.menuOpenDelay) }
             Button {
                 Task { await playerModel.setProfile("") }
+                bumpChrome()
             } label: {
                 labelRow(title: "Auto", selected: playerModel.selectedProfile.isEmpty)
             }
             ForEach(GuideLogic.allowedProfiles(maxQuality: maxQuality), id: \.self) { profile in
                 Button {
                     Task { await playerModel.setProfile(profile) }
+                    bumpChrome()
                 } label: {
                     labelRow(
                         title: profile.capitalized,
@@ -815,15 +824,26 @@ struct PlayerView: View {
         // Every tap lands here: it counts for "Still watching?".
         playerModel.noteActivity()
         showChrome = true
+        var deadline = ContinuousClock.now.advanced(by: delay)
+        if let pending = chromeHideDeadline, hideChromeTask != nil, pending > deadline {
+            deadline = pending
+        }
         hideChromeTask?.cancel()
-        guard !isBlockingError else { return }
+        guard !isBlockingError else {
+            hideChromeTask = nil
+            chromeHideDeadline = nil
+            return
+        }
+        chromeHideDeadline = deadline
         hideChromeTask = Task { @MainActor in
             do {
-                try await Task.sleep(for: delay)
+                try await Task.sleep(until: deadline, clock: .continuous)
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
+            hideChromeTask = nil
+            chromeHideDeadline = nil
             guard !isBlockingError else { return }
             withAnimation(.easeOut(duration: 0.25)) {
                 showChrome = false
@@ -886,7 +906,8 @@ private struct PlayerContainer: UIViewControllerRepresentable {
         vc.player = bridge.player
         // Observe taps without taking them from AVKit, which uses them to show
         // its transport controls.
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        // Passive, so the Bowtie buttons over the video still get their taps.
+        let tap = PassiveTapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
         tap.cancelsTouchesInView = false
         tap.delegate = context.coordinator
         vc.view.addGestureRecognizer(tap)

@@ -57,6 +57,11 @@ struct ContinueWatchingShelf: View {
             }
             #if os(tvOS)
             .scrollClipDisabled()
+            #else
+            // A horizontal scroll view draws into the side safe areas, so on
+            // iPhone Duo's outer display the cards ran under the system bar
+            // down the side. Stop them at the safe area instead.
+            .clipped()
             #endif
             // A horizontal ScrollView takes all the height it's offered; above
             // the Recordings list that left a tall empty band around the cards.

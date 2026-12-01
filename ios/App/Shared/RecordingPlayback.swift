@@ -206,6 +206,19 @@ final class RecordingPlayerController {
 }
 
 #if canImport(UIKit)
+#if os(iOS)
+/// Observes taps on an AVPlayerViewController's view without blocking the
+/// SwiftUI buttons drawn over it. On iOS 27 a plain tap recognizer there wins
+/// against the overlaid chrome's buttons (Done, sleep timer, quality, info),
+/// so they never fire; one that can't prevent other gestures lets them
+/// through, while AVKit and this observer still see taps on the video.
+final class PassiveTapGestureRecognizer: UITapGestureRecognizer {
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+        false
+    }
+}
+#endif
+
 /// Native AVKit transport (full VOD scrubbing). `onTap` observes taps without
 /// taking them from AVKit (iOS chrome); omit it on tvOS.
 struct RecordingVideoContainer: UIViewControllerRepresentable {
@@ -236,7 +249,11 @@ struct RecordingVideoContainer: UIViewControllerRepresentable {
         }
         #endif
         if onTap != nil {
+            #if os(iOS)
+            let tap = PassiveTapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+            #else
             let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+            #endif
             tap.cancelsTouchesInView = false
             tap.delegate = context.coordinator
             vc.view.addGestureRecognizer(tap)
