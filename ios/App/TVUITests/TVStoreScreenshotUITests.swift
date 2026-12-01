@@ -1,7 +1,8 @@
 import XCTest
 
 /// Apple TV App Store screenshots: signs in with a password (Siri Remote
-/// presses), then captures the channel rail and Recordings. Skipped unless a
+/// presses), then captures the channel rail, the grid guide and Recordings.
+/// Skipped unless a
 /// server is supplied:
 ///
 ///     TEST_RUNNER_BOWTIE_UITEST_URL=https://tv.example.com \
@@ -49,9 +50,18 @@ final class TVStoreScreenshotUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         attach("01-channels")
 
+        press(app.buttons["Guide"])
+        XCTAssertTrue(app.staticTexts["Guide"].waitForExistence(timeout: 15), "no grid guide")
+        // Let the rows load and focus land on the first program.
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        attach("02-guide")
+        remote.press(.menu)
+        XCTAssertTrue(recordings.waitForExistence(timeout: 10), "did not come back from the guide")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
         press(recordings)
         RunLoop.current.run(until: Date().addingTimeInterval(6))
-        attach("02-recordings")
+        attach("03-recordings")
     }
 
     /// Moves focus to the element with the remote, then presses Select.

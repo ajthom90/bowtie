@@ -72,7 +72,10 @@ fields; never commit them here.)
 ## Screenshots
 
 In `docs/store/screenshots/apple/`, taken against a real server with the
-StoreScreenshotUITests (iOS) and TVStoreScreenshotUITests (tvOS) UI tests:
+StoreScreenshotUITests (iOS) and TVStoreScreenshotUITests (tvOS) UI tests.
+To retake them, run the **App Store screenshots** workflow from the Actions
+tab (it needs the `BOWTIE_UITEST_URL`, `BOWTIE_UITEST_USER` and
+`BOWTIE_UITEST_PASS` secrets) and copy each device's artifact into its folder:
 
 | Folder | Size | Store slot |
 |---|---|---|

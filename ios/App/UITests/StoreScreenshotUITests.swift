@@ -1,8 +1,8 @@
 import XCTest
 
 /// App Store screenshots: signs in, then captures the channel list, a guide
-/// search and Recordings. Skipped unless a server is
-/// supplied, like PlaybackUITests:
+/// search, Recordings and Downloads (after downloading a short recording).
+/// Skipped unless a server is supplied, like PlaybackUITests:
 ///
 ///     TEST_RUNNER_BOWTIE_UITEST_URL=https://tv.example.com \
 ///     TEST_RUNNER_BOWTIE_UITEST_USER=… TEST_RUNNER_BOWTIE_UITEST_PASS=… \
@@ -58,6 +58,44 @@ final class StoreScreenshotUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 10), "no Recordings screen")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
         attach("03-recordings")
+
+        downloadARecording()
+        app.navigationBars["Recordings"].buttons["Downloads"].tap()
+        XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 10), "no Downloads screen")
+        // The server converts the recording to MP4 first; wait for a finished
+        // download (its status line is just the size, like "412 MB").
+        let finished = app.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "^[0-9.,]+ (KB|MB|GB)$")
+        ).firstMatch
+        let done = finished.waitForExistence(timeout: 420)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        attach("04-downloads")
+        XCTAssertTrue(done, "the download did not finish:\n\(app.debugDescription)")
+    }
+
+    /// Starts a download of a short recording from its context menu, unless
+    /// one is already downloaded (a reused simulator).
+    private func downloadARecording() {
+        let recorded = app.buttons["Recorded"]
+        if recorded.exists { recorded.tap() }
+        let cells = app.cells
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10), "no recordings to download")
+        // Under an hour converts and downloads quickly.
+        let short = cells.matching(
+            NSPredicate(format: "label CONTAINS ' min' AND NOT (label CONTAINS ' hr')")
+        ).firstMatch
+        let cell = short.exists ? short : cells.firstMatch
+        cell.press(forDuration: 1.2)
+        let download = app.buttons["Download"]
+        if download.waitForExistence(timeout: 5) {
+            download.tap()
+            // The preparing step shows on the menu title; give the toast time to go.
+            RunLoop.current.run(until: Date().addingTimeInterval(4))
+        } else {
+            // Already downloaded or downloading: close the menu.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
     }
 
     private func signIn(_ env: [String: String], channels: XCUIElement) {
