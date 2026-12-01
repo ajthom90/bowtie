@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// iPhone Duo support for the full-screen players.
+///
+/// When the phone is partially open (folded like a laptop or a book), the
+/// fold is an active "division" reserved region. The players then put the
+/// video on one side of the fold and Bowtie's controls on the other, so
+/// neither is bent across it. On the outer display the front camera is an
+/// "occlusion" region; with the status bar hidden it can sit over the
+/// player chrome, so the chrome is inset away from it.
+///
+/// Both come from `GeometryProxy.reservedRegions`, which needs the iOS 27.1
+/// SDK and runtime. Elsewhere `FoldLayout` is never made and the players
+/// lay out exactly as before.
+struct FoldLayout: Equatable, Sendable {
+    /// The fold, in the reading view's (safe-area) coordinates.
+    var fold: CGRect?
+    /// Insets that keep content off the camera on the outer display.
+    var occlusion: EdgeInsets
+    /// The reading view's safe-area insets, to place video that ignores them.
+    var safeArea: EdgeInsets
+
+    /// A fold wider than tall splits top/bottom (laptop); otherwise left/right (book).
+    var foldIsHorizontal: Bool {
+        guard let fold else { return false }
+        return fold.width >= fold.height
+    }
+
+    /// Smallest side, in points, worth putting video or controls in.
+    static let minimumPane: CGFloat = 140
+
+    static func read(_ proxy: GeometryProxy) -> FoldLayout? {
+        guard #available(iOS 27.1, *) else { return nil }
+        let size = proxy.size
+        var fold: CGRect?
+        if let region = proxy.reservedRegions(kind: .division).first(where: { $0.isActive }) {
+            let frame = region.frame
+            let splits = frame.width >= frame.height
+                ? frame.minY >= minimumPane && size.height - frame.maxY >= minimumPane
+                : frame.minX >= minimumPane && size.width - frame.maxX >= minimumPane
+            if splits, !frame.isEmpty {
+                fold = frame
+            }
+        }
+        var occlusion = EdgeInsets()
+        for region in proxy.reservedRegions(kind: .occlusion) where region.isActive {
+            occlusion.top = max(occlusion.top, region.margins.top)
+            occlusion.leading = max(occlusion.leading, region.margins.leading)
+            occlusion.bottom = max(occlusion.bottom, region.margins.bottom)
+            occlusion.trailing = max(occlusion.trailing, region.margins.trailing)
+        }
+        if fold == nil, occlusion == EdgeInsets() {
+            return nil
+        }
+        return FoldLayout(fold: fold, occlusion: occlusion, safeArea: proxy.safeAreaInsets)
+    }
+}
+
+extension View {
+    /// Keeps `layout` up to date with this view's fold and camera regions.
+    /// Apply to a view laid out in the safe area that fills the screen.
+    func readsFoldLayout(_ layout: Binding<FoldLayout?>) -> some View {
+        onGeometryChange(for: FoldLayout?.self) { proxy in
+            FoldLayout.read(proxy)
+        } action: { newValue in
+            layout.wrappedValue = newValue
+        }
+    }
+
+    /// For the video surface, which ignores the safe area: with the phone
+    /// partially open it takes only the side of the fold before it (top or
+    /// leading). The modifier chain is the same in every posture, so the
+    /// player view controller survives folding and unfolding.
+    func foldVideoFrame(_ layout: FoldLayout?) -> some View {
+        var width: CGFloat?
+        var height: CGFloat?
+        if let layout, let fold = layout.fold {
+            if layout.foldIsHorizontal {
+                height = fold.minY + layout.safeArea.top
+            } else {
+                width = fold.minX + layout.safeArea.leading
+            }
+        }
+        return frame(width: width, height: height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// For player chrome laid out in the safe area: past the fold when the
+    /// phone is partially open, and clear of the camera on the outer display.
+    func foldChromePadding(_ layout: FoldLayout?) -> some View {
+        var insets = layout?.occlusion ?? EdgeInsets()
+        if let layout, let fold = layout.fold {
+            if layout.foldIsHorizontal {
+                insets.top = max(insets.top, fold.maxY)
+            } else {
+                insets.leading = max(insets.leading, fold.maxX)
+            }
+        }
+        return padding(insets)
+    }
+}
+
+/// "Done" for a sheet's toolbar, with an icon as well as the title: on
+/// iPhone Duo, sheet bars can run vertically down the side of the display,
+/// where items show as icons and title-only items go missing.
+struct DoneToolbarButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Done", systemImage: "xmark")
+        }
+        .tint(Theme.amber)
+        .accessibilityLabel("Done")
+    }
+}

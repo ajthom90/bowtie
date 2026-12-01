@@ -131,7 +131,7 @@ struct RootView: View {
                     DownloadsView(client: nil)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { showDownloads = false }
+                                DoneToolbarButton { showDownloads = false }
                             }
                         }
                 }

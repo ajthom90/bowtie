@@ -39,7 +39,9 @@ struct ChannelListView: View {
                         Button {
                             showRecordings = true
                         } label: {
-                            Image(systemName: "recordingtape")
+                            // Icon and title: iPhone Duo shows bars vertically
+                            // with icons only, and drops title-only items.
+                            Label("Recordings", systemImage: "recordingtape")
                                 .foregroundStyle(Theme.amber)
                         }
                         .accessibilityLabel("Recordings")
@@ -49,7 +51,7 @@ struct ChannelListView: View {
                         Button {
                             showSettings = true
                         } label: {
-                            Image(systemName: "gearshape")
+                            Label("Settings", systemImage: "gearshape")
                                 .foregroundStyle(Theme.amber)
                         }
                         .accessibilityLabel("Settings")
@@ -111,9 +113,7 @@ struct ChannelListView: View {
                         SettingsView(appModel: appModel)
                             .toolbar {
                                 ToolbarItem(placement: .topBarTrailing) {
-                                    Button("Done") { showSettings = false }
-                                        .foregroundStyle(Theme.amber)
-                                        .accessibilityLabel("Done")
+                                    DoneToolbarButton { showSettings = false }
                                 }
                             }
                     }

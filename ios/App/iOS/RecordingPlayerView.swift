@@ -9,6 +9,8 @@ struct RecordingPlayerView: View {
     @State private var showChrome = true
     @State private var hideChromeTask: Task<Void, Never>?
     @State private var sleepTimer = SleepTimer()
+    /// iPhone Duo: the fold (partially open) and camera, when there are any.
+    @State private var foldLayout: FoldLayout?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -30,10 +32,12 @@ struct RecordingPlayerView: View {
             Color.black.ignoresSafeArea()
 
             RecordingVideoContainer(player: controller.player, onTap: { bumpChrome() })
+                .foldVideoFrame(foldLayout)
                 .ignoresSafeArea()
 
             if showChrome || controller.errorMessage != nil {
                 chrome
+                    .foldChromePadding(foldLayout)
                     .transition(.opacity)
             }
 
@@ -45,6 +49,7 @@ struct RecordingPlayerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
+        .readsFoldLayout($foldLayout)
         // Not part of the auto-hiding chrome: stays up for the whole break.
         .skipAdOverlay(controller, bottomInset: 96)
         .statusBarHidden(true)
@@ -103,8 +108,9 @@ struct RecordingPlayerView: View {
                 .accessibilityHint("Close the player")
             }
             .padding(.horizontal, 16)
-            // Below AVKit's own top row (full screen, AirPlay, mute).
-            .padding(.top, 64)
+            // Below AVKit's own top row (full screen, AirPlay, mute), which stays
+            // with the video on the other side of the fold when partially open.
+            .padding(.top, foldLayout?.fold == nil ? 64 : 16)
             .padding(.bottom, 10)
             .background(
                 LinearGradient(
