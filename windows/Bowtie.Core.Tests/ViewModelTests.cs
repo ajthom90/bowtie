@@ -26,12 +26,47 @@ public class AppViewModelTests
         var vm = new AppViewModel(store, Factory(server, store), server.Client());
 
         Assert.NotNull(await vm.ConnectAsync(""));
-        var error = await vm.ConnectAsync("bowtie.test:8400");
+        var error = await vm.ConnectAsync("http://bowtie.test:8400");
 
         Assert.Null(error);
         Assert.Equal(AppPhase.Login, vm.Phase);
         Assert.Equal("http://bowtie.test:8400", store.LoadServer());
         Assert.Equal("http://bowtie.test:8400", vm.ServerDisplay);
+    }
+
+    [Theory]
+    [InlineData(true, "https://bowtie.test:8400")]
+    [InlineData(false, "http://bowtie.test:8400")]
+    public async Task Connect_without_a_scheme_prefers_https(bool httpsAnswers, string expected)
+    {
+        var health = new SchemeHealth(httpsAnswers);
+        var server = new FakeServer();
+        var store = new InMemoryTokenStore();
+        var vm = new AppViewModel(store, Factory(server, store), new HttpClient(health));
+
+        Assert.Null(await vm.ConnectAsync("bowtie.test:8400"));
+        Assert.Equal(expected, store.LoadServer());
+        Assert.Equal(expected, vm.ServerDisplay);
+    }
+
+    [Fact]
+    public async Task Connect_without_a_scheme_reports_what_was_typed()
+    {
+        var server = new FakeServer();
+        var store = new InMemoryTokenStore();
+        var vm = new AppViewModel(store, Factory(server, store), server.Client());
+
+        Assert.Equal("Couldn't reach a Bowtie server at nothing.here.", await vm.ConnectAsync("nothing.here/"));
+    }
+
+    /// <summary>/healthz answers 200 over http, and over https only when asked to.</summary>
+    private sealed class SchemeHealth(bool https) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var ok = request.RequestUri!.AbsolutePath == "/healthz" && (https || request.RequestUri.Scheme == "http");
+            return Task.FromResult(FakeServer.Response(ok ? 200 : 404));
+        }
     }
 
     [Fact]

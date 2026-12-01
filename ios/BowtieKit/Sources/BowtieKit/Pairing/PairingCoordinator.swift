@@ -13,7 +13,7 @@ public final class PairingCoordinator {
     @ObservationIgnored private let lifetime: Duration
     @ObservationIgnored private var session: PairingSession?
     @ObservationIgnored private(set) var listener: PairingListener?
-    @ObservationIgnored private var lastServer: URL?
+    @ObservationIgnored private var lastServer: String?
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
@@ -71,8 +71,10 @@ public final class PairingCoordinator {
     /// The TV got a sign-in code for `server`. Only the address the phone submitted gets the link;
     /// a TV that was switched to another server by hand must not send the phone elsewhere.
     public func codeIssued(server: URL, userCode: String) {
-        guard let session, let lastServer, ServerURL.normalize(server.absoluteString) == lastServer,
-              let link = PairingSession.linkURL(server: lastServer, userCode: userCode) else { return }
+        // A scheme-less submission matches whichever of https/http the TV connected over.
+        guard let session, let lastServer, let target = ServerURL.normalize(server.absoluteString),
+              ServerURL.candidates(lastServer).contains(target),
+              let link = PairingSession.linkURL(server: target, userCode: userCode) else { return }
         session.codeIssued(link)
     }
 
@@ -88,11 +90,11 @@ public final class PairingCoordinator {
         pairURL = nil
     }
 
-    private func submitted(_ address: URL, from session: PairingSession) {
+    private func submitted(_ address: String, from session: PairingSession) {
         guard self.session === session else { return }
         lastServer = address
         Task { [connect] in
-            if await connect(address.absoluteString) == false { session.connectFailed(address) }
+            if await connect(address) == false { session.connectFailed(address) }
         }
     }
 }

@@ -10,7 +10,7 @@ public final class PairingListener {
 
     private let session: PairingSession
     private let queue: DispatchQueue
-    private let onSubmit: (URL) -> Void
+    private let onSubmit: (String) -> Void
     private let host: String?
     private var listener: NWListener?
     private var open: [Slot] = []
@@ -21,7 +21,7 @@ public final class PairingListener {
     public var onClosed: (() -> Void)?
 
     /// With a `host`, binds only that IPv4 address (not every interface); otherwise all of them.
-    public init(session: PairingSession, host: String? = nil, queue: DispatchQueue = .main, onSubmit: @escaping (URL) -> Void) {
+    public init(session: PairingSession, host: String? = nil, queue: DispatchQueue = .main, onSubmit: @escaping (String) -> Void) {
         self.session = session
         self.host = host
         self.queue = queue

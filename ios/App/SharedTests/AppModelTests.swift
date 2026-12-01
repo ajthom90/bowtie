@@ -108,11 +108,39 @@ final class AppModelTests: XCTestCase {
         }
 
         let model = AppModel(store: store, urlSession: makeSession())
-        let ok = await model.connect(rawURL: "test.bowtie.local:8400")
+        let ok = await model.connect(rawURL: "http://test.bowtie.local:8400")
         XCTAssertTrue(ok)
         XCTAssertEqual(model.phase, .login)
         XCTAssertEqual(store.loadServer(), SharedFixtures.baseURL)
         XCTAssertNotNil(model.client)
+    }
+
+    func testConnectWithoutSchemePrefersHTTPS() async {
+        StubURLProtocol.handler = { _ in (200, Data(), [:]) }
+        let model = AppModel(store: store, urlSession: makeSession())
+        let ok = await model.connect(rawURL: "test.bowtie.local:8400")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.loadServer()?.absoluteString, "https://test.bowtie.local:8400")
+        XCTAssertEqual(model.client?.serverURL.absoluteString, "https://test.bowtie.local:8400")
+    }
+
+    func testConnectWithoutSchemeFallsBackToHTTP() async {
+        StubURLProtocol.handler = { request in
+            (request.url?.scheme == "https" ? 503 : 200, Data(), [:])
+        }
+        let model = AppModel(store: store, urlSession: makeSession())
+        let ok = await model.connect(rawURL: "test.bowtie.local:8400/")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.loadServer(), SharedFixtures.baseURL)
+    }
+
+    func testConnectKeepsAnExplicitScheme() async {
+        StubURLProtocol.handler = { _ in (200, Data(), [:]) }
+        let model = AppModel(store: store, urlSession: makeSession())
+        let ok = await model.connect(rawURL: "http://test.bowtie.local:8400")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.loadServer(), SharedFixtures.baseURL)
+        XCTAssertFalse(StubURLProtocol.recorded.contains { $0.url?.scheme == "https" })
     }
 
     func testConnectRejectsUnreachableServer() async {
@@ -121,7 +149,7 @@ final class AppModelTests: XCTestCase {
         }
 
         let model = AppModel(store: store, urlSession: makeSession())
-        let ok = await model.connect(rawURL: "test.bowtie.local:8400")
+        let ok = await model.connect(rawURL: "http://test.bowtie.local:8400")
         XCTAssertFalse(ok)
         XCTAssertEqual(model.phase, .connect)
         XCTAssertNil(store.loadServer())
@@ -259,7 +287,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(bad)
         XCTAssertEqual(model.pairing.pairURL, pairURL)
 
-        let good = await model.connectTyped(rawURL: "test.bowtie.local:8400")
+        let good = await model.connectTyped(rawURL: "http://test.bowtie.local:8400")
         XCTAssertTrue(good)
         XCTAssertNil(model.pairing.pairURL)
     }
@@ -278,7 +306,7 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(StubURLProtocol.recorded.contains { $0.url?.host == "slow.bowtie.local" })
 
-        let ok = await model.connectTyped(rawURL: "test.bowtie.local:8400")
+        let ok = await model.connectTyped(rawURL: "http://test.bowtie.local:8400")
         XCTAssertTrue(ok)
         try await Task.sleep(nanoseconds: 1_000_000_000)
 

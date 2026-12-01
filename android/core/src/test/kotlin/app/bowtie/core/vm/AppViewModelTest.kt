@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -124,7 +125,7 @@ class AppViewModelTest {
         vm.pairing.start()
         assertNotNull(vm.pairing.pairUrl.value)
 
-        assertTrue(vm.connectTyped("${server.hostName}:${server.port}"))
+        assertTrue(vm.connectTyped("http://${server.hostName}:${server.port}"))
 
         assertNull(vm.pairing.pairUrl.value)
     }
@@ -136,7 +137,7 @@ class AppViewModelTest {
         vm.pairing.start()
         val first = vm.pairing.pairUrl.value
         assertNotNull(first)
-        assertTrue(vm.connectFromPairing("${server.hostName}:${server.port}"))
+        assertTrue(vm.connectFromPairing("http://${server.hostName}:${server.port}"))
         assertEquals(AppViewModel.Phase.Login, vm.phase.value)
 
         vm.changeServer()
@@ -171,9 +172,9 @@ class AppViewModelTest {
             server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
             val vm = makePairingVm()
             vm.pairing.start()
-            val slowDone = pairingScope.async(Dispatchers.IO) { vm.connectFromPairing("${slow.hostName}:${slow.port}") }
+            val slowDone = pairingScope.async(Dispatchers.IO) { vm.connectFromPairing("http://${slow.hostName}:${slow.port}") }
             Thread.sleep(150)
-            assertTrue(vm.connectTyped("${server.hostName}:${server.port}"))
+            assertTrue(vm.connectTyped("http://${server.hostName}:${server.port}"))
             assertFalse(slowDone.await())
 
             assertEquals(server.url("/").toString(), store.loadServer())
@@ -283,11 +284,57 @@ class AppViewModelTest {
         val vm = makeVmWithScope(this)
         val host = server.hostName
         val port = server.port
-        val ok = vm.connect("$host:$port")
+        val ok = vm.connect("http://$host:$port")
         assertTrue(ok)
         assertEquals(AppViewModel.Phase.Login, vm.phase.value)
         assertNotNull(vm.client)
         assertNotNull(store.loadServer())
+    }
+
+    /** /healthz answers 200 over http, and over https only when [https]; no network. */
+    private fun schemeHealth(https: Boolean) = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val url = chain.request().url
+            val ok = url.encodedPath == "/healthz" && (https || !url.isHttps)
+            okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (ok) 200 else 404)
+                .message(if (ok) "OK" else "Not Found")
+                .body("".toResponseBody())
+                .build()
+        }
+        .build()
+
+    @Test
+    fun connectWithoutSchemePrefersHttps() = runTest {
+        installMain()
+        for ((https, expected) in listOf(true to "https://bowtie.test:8400/", false to "http://bowtie.test:8400/")) {
+            val tokens = InMemoryTokenStore()
+            val vm = AppViewModel(
+                store = tokens,
+                clientFactory = { url -> BowtieClient(url, tokens, OkHttpClient()) },
+                scope = this,
+                healthClient = schemeHealth(https),
+            )
+            assertTrue(vm.connect("bowtie.test:8400"))
+            assertEquals(expected, tokens.loadServer())
+            assertEquals(expected, vm.client?.server.toString())
+        }
+    }
+
+    @Test
+    fun connectKeepsAnExplicitHttpScheme() = runTest {
+        installMain()
+        val tokens = InMemoryTokenStore()
+        val vm = AppViewModel(
+            store = tokens,
+            clientFactory = { url -> BowtieClient(url, tokens, OkHttpClient()) },
+            scope = this,
+            healthClient = schemeHealth(https = true),
+        )
+        assertTrue(vm.connect("http://bowtie.test:8400"))
+        assertEquals("http://bowtie.test:8400/", tokens.loadServer())
     }
 
     @Test
@@ -298,7 +345,7 @@ class AppViewModelTest {
         val vm = makeVmWithScope(this)
         val host = server.hostName
         val port = server.port
-        val ok = vm.connect("$host:$port")
+        val ok = vm.connect("http://$host:$port")
         assertFalse(ok)
         assertEquals(AppViewModel.Phase.Connect, vm.phase.value)
         assertNull(store.loadServer())

@@ -82,7 +82,8 @@ class AppViewModel(
     }
 
     /**
-     * Normalize + healthz-validate [raw], persist server, advance to [Phase.Login].
+     * Normalize + healthz-validate [raw] (https, then http, when it has no scheme),
+     * persist server, advance to [Phase.Login].
      * @return false when the URL is invalid or the server is unreachable.
      */
     suspend fun connect(raw: String): Boolean = connect(raw, onlyFromConnect = false)
@@ -92,9 +93,8 @@ class AppViewModel(
 
     private suspend fun connect(raw: String, onlyFromConnect: Boolean): Boolean {
         if (onlyFromConnect && _phase.value !is Phase.Connect) return false
-        val url = ServerUrl.normalize(raw) ?: return false
-        val ok = ServerUrl.validate(url, healthClient)
-        if (!ok) return false
+        // A scheme-less address is tried over https and http; https wins when both answer.
+        val url = ServerUrl.resolve(raw) { ServerUrl.validate(it, healthClient) } ?: return false
         if (onlyFromConnect && _phase.value !is Phase.Connect) return false
 
         store.save(url.toString(), null)

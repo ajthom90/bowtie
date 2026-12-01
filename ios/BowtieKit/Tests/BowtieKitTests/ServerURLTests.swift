@@ -44,4 +44,33 @@ final class ServerURLTests: XCTestCase {
             "http://192.168.1.50:8400/api/v1/stream/x/index.m3u8?token=abc"
         )
     }
+
+    func testCandidatesTryHTTPSThenHTTPOnlyWithoutAScheme() {
+        XCTAssertEqual(ServerURL.candidates(" host:8400/ ").map(\.absoluteString), ["https://host:8400", "http://host:8400"])
+        XCTAssertEqual(ServerURL.candidates("http://host:8400").map(\.absoluteString), ["http://host:8400"])
+        XCTAssertEqual(ServerURL.candidates("https://host").map(\.absoluteString), ["https://host"])
+        XCTAssertEqual(ServerURL.candidates("  "), [])
+        XCTAssertEqual(ServerURL.candidates("ftp://host"), [])
+    }
+
+    func testResolvePrefersHTTPS() async {
+        let cases: [(Set<String>, String?)] = [
+            (["https", "http"], "https://host:8400"),
+            (["https"], "https://host:8400"),
+            (["http"], "http://host:8400"),
+            ([], nil),
+        ]
+        for (answers, expected) in cases {
+            let url = await ServerURL.resolve("host:8400") { answers.contains($0.scheme ?? "") }
+            XCTAssertEqual(url?.absoluteString, expected)
+        }
+    }
+
+    func testResolveWaitsForASlowHTTPSAnswer() async {
+        let url = await ServerURL.resolve("host") { url in
+            if url.scheme == "https" { try? await Task.sleep(nanoseconds: 100_000_000) }
+            return true
+        }
+        XCTAssertEqual(url?.absoluteString, "https://host")
+    }
 }

@@ -77,21 +77,28 @@ public final class AppModel {
     /// The address a phone submitted. It must not overwrite a typed connect or a sign-in that
     /// happened while the health check was running.
     private func connectFromPairing(rawURL: String) async -> Bool {
-        guard phase == .connect, let url = ServerURL.normalize(rawURL) else { return false }
+        guard phase == .connect else { return false }
         let epoch = pairingEpoch
-        guard await validateServer(url), phase == .connect, pairingEpoch == epoch else { return false }
+        guard let url = await resolveServer(rawURL), phase == .connect, pairingEpoch == epoch else { return false }
         adopt(server: url)
         return true
     }
 
-    /// Normalize + healthz-validate `rawURL`, persist server, advance to `.login`.
+    /// Normalize + healthz-validate `rawURL` (https, then http, when it has no scheme),
+    /// persist server, advance to `.login`.
     @discardableResult
     public func connect(rawURL: String) async -> Bool {
-        guard let url = ServerURL.normalize(rawURL) else { return false }
-        let ok = await validateServer(url)
-        guard ok else { return false }
+        guard let url = await resolveServer(rawURL) else { return false }
         adopt(server: url)
         return true
+    }
+
+    /// The address to use for `rawURL`: as typed when it names a scheme, otherwise https when
+    /// that answers and http when only that does. Nil when nothing answers.
+    private func resolveServer(_ rawURL: String) async -> URL? {
+        await ServerURL.resolve(rawURL) { [weak self] url in
+            await self?.validateServer(url) ?? false
+        }
     }
 
     private func adopt(server url: URL) {

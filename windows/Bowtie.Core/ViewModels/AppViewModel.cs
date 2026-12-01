@@ -80,24 +80,30 @@ public sealed class AppViewModel : ObservableObject
     public string? ServerDisplay => Client == null ? null : ServerUrl.Display(Client.Server);
 
     /// <summary>
-    /// Normalize and health-check <paramref name="raw"/>, save it and move to Login.
+    /// Normalize and health-check <paramref name="raw"/> (https, then http, when it has no scheme),
+    /// save it and move to Login.
     /// Returns an error message, or null on success.
     /// </summary>
     public async Task<string?> ConnectAsync(string raw, CancellationToken ct = default)
     {
-        var url = ServerUrl.Normalize(raw);
-        if (url == null) return "Enter a server address, like 192.168.1.20:8400.";
+        var candidates = ServerUrl.Candidates(raw);
+        if (candidates.Count == 0) return "Enter a server address, like 192.168.1.20:8400.";
+        Uri? url;
         IsBusy = true;
         try
         {
-            if (!await ServerUrl.ValidateAsync(url, _healthHttp, ct: ct))
-            {
-                return $"Couldn't reach a Bowtie server at {ServerUrl.Display(url)}.";
-            }
+            // A scheme-less address is tried over https and http; https wins when both answer.
+            url = await ServerUrl.ResolveAsync(
+                raw, (candidate, token) => ServerUrl.ValidateAsync(candidate, _healthHttp, ct: token), ct);
         }
         finally
         {
             IsBusy = false;
+        }
+        if (url == null)
+        {
+            var shown = candidates.Count == 1 ? ServerUrl.Display(candidates[0]) : raw!.Trim().TrimEnd('/');
+            return $"Couldn't reach a Bowtie server at {shown}.";
         }
         _store.Save(ServerUrl.Display(url), null);
         AttachClient(_clientFactory(url));

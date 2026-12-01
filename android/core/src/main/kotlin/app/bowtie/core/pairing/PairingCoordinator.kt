@@ -1,5 +1,6 @@
 package app.bowtie.core.pairing
 
+import app.bowtie.core.ServerUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,7 +47,9 @@ class PairingCoordinator(
     /** The TV obtained a sign-in code from [server]; only the address the phone submitted gets a redirect. */
     @Synchronized
     fun codeIssued(server: String, userCode: String) {
-        if (server != submitted) return
+        // A scheme-less submission matches whichever of https/http the TV connected over.
+        val target = ServerUrl.normalize(server) ?: return
+        if (target !in ServerUrl.candidates(submitted ?: return)) return
         val link = PairingSession.linkUrl(server, userCode) ?: return
         session?.codeIssued(link)
     }

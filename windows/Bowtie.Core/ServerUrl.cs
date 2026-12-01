@@ -31,6 +31,64 @@ public static class ServerUrl
         return builder.Uri;
     }
 
+    /// <summary>
+    /// The addresses to try for what the user typed: just <see cref="Normalize"/> when it names
+    /// a scheme, otherwise <c>https://</c> first and then <c>http://</c>. Empty when unusable.
+    /// </summary>
+    public static IReadOnlyList<Uri> Candidates(string? raw)
+    {
+        var trimmed = raw?.Trim() ?? "";
+        if (trimmed.Length == 0) return [];
+        if (trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            return Normalize(trimmed) is { } explicitUrl ? [explicitUrl] : [];
+        }
+        var list = new List<Uri>(2);
+        if (Normalize("https://" + trimmed) is { } https) list.Add(https);
+        if (Normalize("http://" + trimmed) is { } http) list.Add(http);
+        return list;
+    }
+
+    /// <summary>
+    /// The first of <see cref="Candidates"/> that <paramref name="isServer"/> accepts, so https
+    /// wins when a scheme-less address answers on both. Probes run at once; null when none answers.
+    /// </summary>
+    public static async Task<Uri?> ResolveAsync(
+        string? raw,
+        Func<Uri, CancellationToken, Task<bool>> isServer,
+        CancellationToken ct = default)
+    {
+        var list = Candidates(raw);
+        if (list.Count == 0) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        async Task<bool> Probe(Uri url)
+        {
+            try
+            {
+                return await isServer(url, cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                return false; // a preferred address already answered
+            }
+        }
+
+        var probes = list.Select(Probe).ToList();
+        try
+        {
+            for (var i = 0; i < probes.Count; i++)
+            {
+                if (await probes[i].ConfigureAwait(false)) return list[i];
+            }
+            return null;
+        }
+        finally
+        {
+            cts.Cancel();
+        }
+    }
+
     /// <summary>The form saved to the token store and shown to the user ("http://host:8400").</summary>
     public static string Display(Uri server)
     {
