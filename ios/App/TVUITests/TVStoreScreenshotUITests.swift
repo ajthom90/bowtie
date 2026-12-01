@@ -1,7 +1,8 @@
 import XCTest
 
 /// Apple TV App Store screenshots: signs in with a password (Siri Remote
-/// presses), then captures the channel rail and Recordings. Skipped unless a
+/// presses), then captures the channel rail, the grid guide and Recordings.
+/// Skipped unless a
 /// server is supplied:
 ///
 ///     TEST_RUNNER_BOWTIE_UITEST_URL=https://tv.example.com \
@@ -30,8 +31,16 @@ final class TVStoreScreenshotUITests: XCTestCase {
 
         if first == urlField && !recordings.exists && !usePassword.exists && !username.exists {
             type(env["BOWTIE_UITEST_URL"]!, into: urlField)
-            press(app.buttons["Validate"])
-            first = waitForAny([usePassword, username], timeout: 20)
+            // Return on the keyboard can submit the address by itself.
+            first = waitForAny([usePassword, username], timeout: 5)
+            if first == nil {
+                if !app.buttons["Validate"].exists {
+                    attach("sign-in-stuck")
+                    XCTFail("after typing the address:\n\(app.debugDescription)")
+                }
+                press(app.buttons["Validate"])
+                first = waitForAny([usePassword, username], timeout: 20)
+            }
         }
         if first == usePassword || usePassword.exists {
             press(usePassword)
@@ -49,9 +58,18 @@ final class TVStoreScreenshotUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         attach("01-channels")
 
+        press(app.buttons["Guide"])
+        XCTAssertTrue(app.staticTexts["Guide"].waitForExistence(timeout: 15), "no grid guide")
+        // Let the rows load and focus land on the first program.
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        attach("02-guide")
+        remote.press(.menu)
+        XCTAssertTrue(recordings.waitForExistence(timeout: 10), "did not come back from the guide")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
         press(recordings)
         RunLoop.current.run(until: Date().addingTimeInterval(6))
-        attach("02-recordings")
+        attach("03-recordings")
     }
 
     /// Moves focus to the element with the remote, then presses Select.
@@ -67,6 +85,11 @@ final class TVStoreScreenshotUITests: XCTestCase {
         // Return submits the full-screen keyboard and goes back to the form.
         app.typeText(text + "\n")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // On newer tvOS, Return can leave the keyboard up; Menu closes it and keeps the text.
+        if app.keyboards.firstMatch.exists {
+            remote.press(.menu)
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        }
     }
 
     /// Walks focus down, then up, until the element has it.

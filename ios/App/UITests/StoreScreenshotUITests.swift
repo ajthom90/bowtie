@@ -1,8 +1,8 @@
 import XCTest
 
-/// App Store screenshots: signs in, then captures the channel list, a guide
-/// search and Recordings. Skipped unless a server is
-/// supplied, like PlaybackUITests:
+/// App Store screenshots: signs in, then captures the channel list,
+/// Recordings, Downloads (after downloading a short recording) and a guide search.
+/// Skipped unless a server is supplied, like PlaybackUITests:
 ///
 ///     TEST_RUNNER_BOWTIE_UITEST_URL=https://tv.example.com \
 ///     TEST_RUNNER_BOWTIE_UITEST_USER=… TEST_RUNNER_BOWTIE_UITEST_PASS=… \
@@ -37,6 +37,43 @@ final class StoreScreenshotUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(6))
         attach("01-channels")
 
+        let recordingsBar = app.navigationBars["Recordings"]
+        // A late system prompt can swallow the first tap.
+        for _ in 0..<3 where !recordingsBar.exists {
+            app.buttons["Recordings"].tap()
+            _ = recordingsBar.waitForExistence(timeout: 8)
+        }
+        XCTAssertTrue(recordingsBar.exists, "no Recordings screen:\n\(app.debugDescription)")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        attach("03-recordings")
+
+        downloadARecording()
+        recordingsBar.buttons["Downloads"].tap()
+        let downloadsBar = app.navigationBars["Downloads"]
+        XCTAssertTrue(downloadsBar.waitForExistence(timeout: 10), "no Downloads screen")
+        // The server converts the recording to MP4 first, then it downloads.
+        // A finished one shows just its size ("2.1 GB"); a big one from a
+        // remote server may still be in progress, which makes a fine shot too.
+        let status = app.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "^([0-9.,]+ (KB|MB|GB)|Downloading [0-9]+%)$")
+        ).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 300), "the download did not start:\n\(app.debugDescription)")
+        let finished = app.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "^[0-9.,]+ (KB|MB|GB)$")
+        ).firstMatch
+        _ = finished.waitForExistence(timeout: 60)
+        attach("04-downloads")
+
+        // Back to the channel list for the guide search.
+        goBack(from: downloadsBar)
+        goBack(from: recordingsBar)
+        if !channels.waitForExistence(timeout: 10) {
+            // Relaunching lands on the channel list.
+            app.terminate()
+            app.launch()
+        }
+        XCTAssertTrue(channels.waitForExistence(timeout: 20), "channel list did not come back:\n\(app.debugDescription)")
+
         // Guide search. No playing video: App Review can object to recognizable
         // broadcast shows in screenshots.
         let search = app.searchFields.firstMatch
@@ -46,18 +83,59 @@ final class StoreScreenshotUITests: XCTestCase {
         for _ in 0..<3 where !app.keyboards.firstMatch.waitForExistence(timeout: 3) {
             search.tap()
         }
-        // Return submits the search and puts the keyboard away.
-        search.typeText((env["BOWTIE_UITEST_SEARCH"] ?? "news") + "\n")
+        // Return submits the search and puts the keyboard away. Typing can
+        // drop keys on a busy simulator, so check and type again.
+        let query = env["BOWTIE_UITEST_SEARCH"] ?? "news"
+        for _ in 0..<3 {
+            search.typeText(query)
+            if (search.value as? String) == query { break }
+            let clear = search.buttons.firstMatch
+            if clear.exists { clear.tap() }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        XCTAssertEqual(search.value as? String, query, "could not type the search")
+        search.typeText("\n")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
         attach("02-search")
-        // Back to the channel list without hunting for the search's close button.
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(channels.waitForExistence(timeout: 20), "channel list did not come back")
-        app.buttons["Recordings"].tap()
-        XCTAssertTrue(app.navigationBars["Recordings"].waitForExistence(timeout: 10), "no Recordings screen")
+    }
+
+    /// Taps the navigation bar's back button and waits for the bar to go.
+    private func goBack(from bar: XCUIElement) {
+        guard bar.exists else { return }
+        let back = bar.buttons["BackButton"].exists ? bar.buttons["BackButton"] : bar.buttons.firstMatch
+        back.tap()
+        let gone = NSPredicate(format: "exists == false")
+        _ = XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: bar)], timeout: 5)
+    }
+
+    /// Starts downloading a short finished recording.
+    private func downloadARecording() {
+        let recorded = app.buttons["Recorded"]
+        if recorded.exists { recorded.tap() }
+        // A finished recording's row reads like "Title, Recorded, …, 23 min, …".
+        // Under an hour converts and downloads quickly; skip Continue Watching
+        // cards ("16 min left").
+        let finished = NSPredicate(format: "label CONTAINS ', Recorded,' AND NOT (label CONTAINS ' left')")
+        let short = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            finished, NSPredicate(format: "label CONTAINS ' min' AND NOT (label CONTAINS ' hr')"),
+        ])
+        let shortRow = app.buttons.matching(short).firstMatch
+        let anyRow = app.buttons.matching(finished).firstMatch
+        XCTAssertTrue(anyRow.waitForExistence(timeout: 10), "no finished recording to download:\n\(app.debugDescription)")
+        let row = shortRow.exists ? shortRow : anyRow
+        // The leading swipe offers Download (a full swipe starts it); the
+        // context menu is the fallback.
+        row.swipeRight()
+        let download = app.buttons["Download"]
+        if download.waitForExistence(timeout: 3) {
+            download.tap()
+        } else if !app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).firstMatch.exists {
+            row.press(forDuration: 1.5)
+            XCTAssertTrue(download.waitForExistence(timeout: 5), "no Download action:\n\(app.debugDescription)")
+            download.tap()
+        }
+        // Let the "Downloading …" toast go.
         RunLoop.current.run(until: Date().addingTimeInterval(5))
-        attach("03-recordings")
     }
 
     private func signIn(_ env: [String: String], channels: XCUIElement) {

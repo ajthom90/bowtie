@@ -1,0 +1,178 @@
+name: App Store screenshots
+
+# Takes the App Store screenshots on Mac simulators against a real Bowtie
+# server, with StoreScreenshotUITests (iPhone, iPad) and
+# TVStoreScreenshotUITests (Apple TV). Run it from the Actions tab; the images
+# are the run's artifacts, one per device, named for docs/store/screenshots/apple/.
+#
+# Needs the repository secrets BOWTIE_UITEST_URL (a server reachable from the
+# internet), BOWTIE_UITEST_USER and BOWTIE_UITEST_PASS: the App Review account.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - folder: iphone-6.9
+            device: '^iPhone [0-9]+ Pro Max$'
+            size: 1320x2868
+            scheme: Bowtie
+            only: BowtieUITests/StoreScreenshotUITests
+          - folder: iphone-6.3
+            device: '^iPhone [0-9]+ Pro$'
+            size: 1206x2622
+            scheme: Bowtie
+            only: BowtieUITests/StoreScreenshotUITests
+          - folder: ipad
+            device: '^iPad Pro 13-inch'
+            size: 2064x2752
+            scheme: Bowtie
+            only: BowtieUITests/StoreScreenshotUITests
+          - folder: tv
+            device: '^Apple TV 4K'
+            size: 1920x1080,3840x2160
+            scheme: BowtieTV
+            only: BowtieTVUITests/TVStoreScreenshotUITests
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the server secrets
+        env:
+          URL: ${{ secrets.BOWTIE_UITEST_URL }}
+          USER: ${{ secrets.BOWTIE_UITEST_USER }}
+          PASS: ${{ secrets.BOWTIE_UITEST_PASS }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$USER" ] || [ -z "$PASS" ]; then
+            echo "::error::Set BOWTIE_UITEST_URL, BOWTIE_UITEST_USER and BOWTIE_UITEST_PASS in the repository's Actions secrets"
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      # Newest runtime's simulator whose name matches; never a hard-coded name
+      # (runner images change their simulators).
+      # Simulators take the Mac's time zone; the listings should read in the
+      # server's local time, not UTC.
+      - name: Set the time zone
+        run: sudo systemsetup -settimezone America/Chicago
+
+      - name: Pick and boot the simulator
+        env:
+          PATTERN: ${{ matrix.device }}
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, os, re, sys
+          pattern = re.compile(os.environ['PATTERN'])
+          def version(runtime):
+              return [int(n) for n in re.findall(r'\d+', runtime.rsplit('.', 1)[-1])]
+          hits = []
+          for runtime, devices in json.load(sys.stdin)['devices'].items():
+              for d in devices:
+                  if d.get('isAvailable') and pattern.search(d['name']):
+                      hits.append((version(runtime), d['name'], d['udid']))
+          if not hits:
+              sys.exit('No simulator matches ' + os.environ['PATTERN'])
+          hits.sort()
+          print(hits[-1][1], file=sys.stderr)
+          print(hits[-1][2])
+          ")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID"
+          # iPhone and iPad only; Apple TV has no status bar.
+          xcrun simctl status_bar "$UDID" override --time 9:41 \
+            --batteryState discharging --batteryLevel 100 \
+            --cellularMode active --cellularBars 4 --wifiMode active --wifiBars 3 \
+            --dataNetwork wifi || true
+
+      - name: Take the screenshots
+        env:
+          TEST_RUNNER_BOWTIE_UITEST_URL: ${{ secrets.BOWTIE_UITEST_URL }}
+          TEST_RUNNER_BOWTIE_UITEST_USER: ${{ secrets.BOWTIE_UITEST_USER }}
+          TEST_RUNNER_BOWTIE_UITEST_PASS: ${{ secrets.BOWTIE_UITEST_PASS }}
+          TEST_RUNNER_BOWTIE_UITEST_SEARCH: news
+        run: |
+          xcodebuild -project Bowtie.xcodeproj -scheme "${{ matrix.scheme }}" \
+            -destination "id=$UDID" \
+            -only-testing:"${{ matrix.only }}" \
+            -resultBundlePath "$RUNNER_TEMP/shots.xcresult" \
+            test
+
+      # Exported even when a step failed, so a stuck run shows where it stopped.
+      - name: Export and check the images
+        if: always()
+        env:
+          SIZES: ${{ matrix.size }}
+        run: |
+          out="$RUNNER_TEMP/export"
+          mkdir -p "$out" "$RUNNER_TEMP/${{ matrix.folder }}"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/shots.xcresult" --output-path "$out"
+          python3 -m pip install --quiet --break-system-packages pillow
+          python3 - "$out" "$RUNNER_TEMP/${{ matrix.folder }}" <<'EOF'
+          import json, os, re, sys
+          from PIL import Image
+          src, dst = sys.argv[1], sys.argv[2]
+          sizes = set(os.environ['SIZES'].split(','))
+          bad = []
+          for test in json.load(open(os.path.join(src, 'manifest.json'))):
+              for a in test.get('attachments', []):
+                  m = re.match(r'(\d\d-[a-z-]+|sign-in-stuck)_', a['suggestedHumanReadableName'])
+                  if not m or not a['exportedFileName'].endswith('.png'):
+                      continue
+                  name = m.group(1)
+                  im = Image.open(os.path.join(src, a['exportedFileName']))
+                  # App Store Connect rejects images with an alpha channel.
+                  im.convert('RGB').save(os.path.join(dst, name + '.png'))
+                  size = f'{im.width}x{im.height}'
+                  print(name, size)
+                  if size not in sizes and name != 'sign-in-stuck':
+                      bad.append(f'{name} is {size}, not {os.environ["SIZES"]}')
+          if bad:
+              sys.exit('\n'.join(bad))
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.folder }}
+          path: ${{ runner.temp }}/${{ matrix.folder }}
+          if-no-files-found: warn
+
+  # Commits the images to the store-screenshots branch (replaced on each run),
+  # so they can be reviewed and copied into docs/store/screenshots/apple/.
+  publish:
+    needs: capture
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: shots
+      - name: Push to the store-screenshots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd shots
+          git init -q -b store-screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898099+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "App Store screenshots from run ${{ github.run_id }} (${{ github.sha }})"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" store-screenshots
