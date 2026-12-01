@@ -85,6 +85,11 @@ final class TVStoreScreenshotUITests: XCTestCase {
         // Return submits the full-screen keyboard and goes back to the form.
         app.typeText(text + "\n")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        // On newer tvOS, Return can leave the keyboard up; Menu closes it and keeps the text.
+        if app.keyboards.firstMatch.exists {
+            remote.press(.menu)
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        }
     }
 
     /// Walks focus down, then up, until the element has it.

@@ -93,7 +93,7 @@ jobs:
           xcrun simctl bootstatus "$UDID"
           # iPhone and iPad only; Apple TV has no status bar.
           xcrun simctl status_bar "$UDID" override --time 9:41 \
-            --batteryState charged --batteryLevel 100 \
+            --batteryState discharging --batteryLevel 100 \
             --cellularMode active --cellularBars 4 --wifiMode active --wifiBars 3 \
             --dataNetwork wifi || true
 

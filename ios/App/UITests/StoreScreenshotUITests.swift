@@ -37,9 +37,13 @@ final class StoreScreenshotUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(6))
         attach("01-channels")
 
-        app.buttons["Recordings"].tap()
         let recordingsBar = app.navigationBars["Recordings"]
-        XCTAssertTrue(recordingsBar.waitForExistence(timeout: 10), "no Recordings screen")
+        // A late system prompt can swallow the first tap.
+        for _ in 0..<3 where !recordingsBar.exists {
+            app.buttons["Recordings"].tap()
+            _ = recordingsBar.waitForExistence(timeout: 8)
+        }
+        XCTAssertTrue(recordingsBar.exists, "no Recordings screen:\n\(app.debugDescription)")
         RunLoop.current.run(until: Date().addingTimeInterval(5))
         attach("03-recordings")
 
@@ -47,15 +51,18 @@ final class StoreScreenshotUITests: XCTestCase {
         recordingsBar.buttons["Downloads"].tap()
         let downloadsBar = app.navigationBars["Downloads"]
         XCTAssertTrue(downloadsBar.waitForExistence(timeout: 10), "no Downloads screen")
-        // The server converts the recording to MP4 first; wait for a finished
-        // download (its status line is just the size, like "412 MB").
+        // The server converts the recording to MP4 first, then it downloads.
+        // A finished one shows just its size ("2.1 GB"); a big one from a
+        // remote server may still be in progress, which makes a fine shot too.
+        let status = app.staticTexts.matching(
+            NSPredicate(format: "label MATCHES %@", "^([0-9.,]+ (KB|MB|GB)|Downloading [0-9]+%)$")
+        ).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 300), "the download did not start:\n\(app.debugDescription)")
         let finished = app.staticTexts.matching(
             NSPredicate(format: "label MATCHES %@", "^[0-9.,]+ (KB|MB|GB)$")
         ).firstMatch
-        let done = finished.waitForExistence(timeout: 600)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        _ = finished.waitForExistence(timeout: 60)
         attach("04-downloads")
-        XCTAssertTrue(done, "the download did not finish:\n\(app.debugDescription)")
 
         // Back to the channel list for the guide search.
         downloadsBar.buttons.firstMatch.tap()
@@ -78,7 +85,7 @@ final class StoreScreenshotUITests: XCTestCase {
         attach("02-search")
     }
 
-    /// Starts a download of a short finished recording from its context menu.
+    /// Starts downloading a short finished recording.
     private func downloadARecording() {
         let recorded = app.buttons["Recorded"]
         if recorded.exists { recorded.tap() }
@@ -93,10 +100,17 @@ final class StoreScreenshotUITests: XCTestCase {
         let anyRow = app.buttons.matching(finished).firstMatch
         XCTAssertTrue(anyRow.waitForExistence(timeout: 10), "no finished recording to download:\n\(app.debugDescription)")
         let row = shortRow.exists ? shortRow : anyRow
-        row.press(forDuration: 1.2)
+        // The leading swipe offers Download (a full swipe starts it); the
+        // context menu is the fallback.
+        row.swipeRight()
         let download = app.buttons["Download"]
-        XCTAssertTrue(download.waitForExistence(timeout: 5), "no Download in the menu:\n\(app.debugDescription)")
-        download.tap()
+        if download.waitForExistence(timeout: 3) {
+            download.tap()
+        } else if !app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Downloading'")).firstMatch.exists {
+            row.press(forDuration: 1.5)
+            XCTAssertTrue(download.waitForExistence(timeout: 5), "no Download action:\n\(app.debugDescription)")
+            download.tap()
+        }
         // Let the "Downloading …" toast go.
         RunLoop.current.run(until: Date().addingTimeInterval(5))
     }
