@@ -14,7 +14,12 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-15
+    # macOS 27 image: has Xcode 27.2, whose iOS 27.1+ SDK the iPhone Duo fold
+    # code needs (FoldLayout.swift's `#if compiler(>=6.4)` branches). Xcode
+    # 27.1 is the image default, so DEVELOPER_DIR picks 27.2 for every step.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     # Green runs take ~5 min; cap a hung simulator test (seen 2026-10-02).
     timeout-minutes: 30
     defaults:
@@ -22,6 +27,13 @@ jobs:
         working-directory: ios
     steps:
       - uses: actions/checkout@v7
+
+      - name: Show the toolchain and simulators
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes | grep -i -E 'duo|iphone' || true
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -58,7 +70,9 @@ jobs:
           data = json.load(sys.stdin)
           for _runtime, devices in data.get('devices', {}).items():
               for device in devices:
-                  if device.get('isAvailable') and 'iPhone' in device.get('name', ''):
+                  name = device.get('name', '')
+                  # Duo needs its own runtime; the plain iPhones are enough here.
+                  if device.get('isAvailable') and 'iPhone' in name and 'Duo' not in name:
                       print(device['udid'])
                       sys.exit(0)
           sys.exit('No available iPhone simulator found')
