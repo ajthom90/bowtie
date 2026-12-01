@@ -30,7 +30,10 @@ final class StoreScreenshotUITests: XCTestCase {
         XCTAssertTrue(channels.waitForExistence(timeout: 20), "channel list did not appear")
         // The system's "Save Password?" prompt after a fresh sign-in.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for notNow in [app.buttons["Not Now"], springboard.buttons["Not Now"]] where notNow.waitForExistence(timeout: 3) {
+        for notNow in [
+            app.buttons["Not Now"], springboard.buttons["Not Now"],
+            app.descendants(matching: .any)["Not Now"].firstMatch,
+        ] where notNow.waitForExistence(timeout: 3) {
             notNow.tap()
         }
         // Let logos and now/next load.
@@ -102,8 +105,14 @@ final class StoreScreenshotUITests: XCTestCase {
     /// A navigation bar button by label or identifier. On iOS 27 some bar
     /// buttons report as Other rather than Button, so fall back to any type.
     private func barButton(_ bar: XCUIElement, _ name: String) -> XCUIElement {
-        let button = bar.buttons[name]
-        return button.exists ? button : bar.descendants(matching: .any)[name].firstMatch
+        // On iPhone Duo's outer screen the bar's buttons sit in a side rail,
+        // outside the navigation bar element.
+        for candidate in [bar.buttons[name], bar.descendants(matching: .any)[name].firstMatch,
+                          app.buttons[name], app.descendants(matching: .any)[name].firstMatch]
+        where candidate.exists {
+            return candidate
+        }
+        return bar.buttons[name]
     }
 
     /// Taps the navigation bar's back button and waits for the bar to go.
