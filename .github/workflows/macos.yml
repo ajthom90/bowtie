@@ -1,0 +1,287 @@
+name: macOS direct download
+
+# Developer ID–signed, notarized and stapled Bowtie.app in a DMG, for people
+# who download the Mac app from GitHub instead of the Mac App Store.
+#
+# release.yml calls this on vX.Y.Z tags and attaches the DMG to the Release.
+# Dispatch it by hand (Actions → macOS direct download → Run workflow) to try
+# signing and notarization without a release; the DMG is a workflow artifact.
+#
+# Secrets (setup steps in ios/README.md → "Direct download (Developer ID)"):
+#   MACOS_DEVELOPER_ID_P12_B64       base64 of the exported Developer ID
+#                                    Application certificate + private key (.p12)
+#   MACOS_DEVELOPER_ID_P12_PASSWORD  the .p12 export password
+#   APP_STORE_CONNECT_KEY_P8         contents of AuthKey_<KEY_ID>.p8 (notarytool)
+#   APP_STORE_CONNECT_KEY_ID         that key's ID
+#   APP_STORE_CONNECT_ISSUER_ID      the team's App Store Connect issuer ID
+#
+# Pull requests that touch this workflow or project.yml only archive the app
+# (ad-hoc signed, no secrets), to prove the no-SharePlay build still compiles.
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: Version stamped into the app
+        value: ${{ jobs.macos.outputs.version }}
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/macos.yml"
+      - "ios/project.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # Same image and Xcode as ios.yml.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      TEAM_ID: LL334G7KP2
+      SIGN_IDENTITY: "Developer ID Application"
+      # Sign and notarize everywhere except pull requests.
+      SIGN: ${{ github.event_name != 'pull_request' }}
+    # Two notarization round trips are usually minutes, but Apple's queue
+    # occasionally stalls; don't hold the runner forever.
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check signing secrets
+        if: env.SIGN == 'true'
+        env:
+          MACOS_DEVELOPER_ID_P12_B64: ${{ secrets.MACOS_DEVELOPER_ID_P12_B64 }}
+          MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          missing=0
+          for name in MACOS_DEVELOPER_ID_P12_B64 MACOS_DEVELOPER_ID_P12_PASSWORD \
+                      APP_STORE_CONNECT_KEY_P8 APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID; do
+            if [ -z "${!name}" ]; then echo "::error::Secret $name is empty or unset (see ios/README.md)"; missing=1; fi
+          done
+          exit "$missing"
+
+      # CFBundleShortVersionString takes numbers only: a vX.Y.Z tag gives
+      # X.Y.Z; a manual run gives the next patch (0.28.1 for 0.28.1-dev.<sha>).
+      # CFBundleVersion is this workflow's run number, which only goes up.
+      - name: Version
+        id: version
+        run: |
+          v="$(.github/scripts/version.sh | sed -n 's/^version=//p')"
+          marketing="${v%%-*}"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "marketing=$marketing" >> "$GITHUB_OUTPUT"
+          echo "Bowtie for Mac $marketing (build $GITHUB_RUN_NUMBER), file label $v"
+
+      # A throwaway keychain holds the certificate for this run only, so the
+      # runner's own keychains are never touched; the last step deletes it.
+      - name: Import Developer ID certificate
+        if: env.SIGN == 'true'
+        env:
+          P12_B64: ${{ secrets.MACOS_DEVELOPER_ID_P12_B64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/bowtie-signing.keychain-db"
+          kc_pass="$(uuidgen)"
+          echo "::add-mask::$kc_pass"
+          printf '%s' "$P12_B64" | base64 -D > "$RUNNER_TEMP/devid.p12"
+          # Apple's Developer ID intermediate, in case the image lacks it and
+          # the .p12 holds only the leaf certificate.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+
+          security create-keychain -p "$kc_pass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kc_pass" "$kc"
+          security import "$RUNNER_TEMP/devid.p12" -k "$kc" -f pkcs12 -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$kc" || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$kc" >/dev/null
+          rm -f "$RUNNER_TEMP/devid.p12"
+
+          # Put it first in the search list, keeping the existing ones.
+          existing="$(security list-keychains -d user | tr -d '"' | xargs)"
+          echo "ORIGINAL_KEYCHAINS=$existing" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$kc" $existing
+          echo "SIGNING_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+
+          security find-identity -v -p codesigning "$kc"
+          count="$(security find-identity -v -p codesigning "$kc" | grep -c "\"$SIGN_IDENTITY: " || true)"
+          if [ "$count" != 1 ]; then
+            echo "::error::Expected exactly one '$SIGN_IDENTITY' identity in the .p12, found $count"
+            exit 1
+          fi
+
+      - name: Write notarization key
+        if: env.SIGN == 'true'
+        env:
+          P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+        run: |
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/notary.p8"
+          chmod 600 "$RUNNER_TEMP/notary.p8"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      # SharePlay needs the restricted com.apple.developer.group-session
+      # entitlement, which only a provisioning profile can grant. The direct
+      # build has no profile, so it is built without SharePlay (the App Store
+      # build keeps it). Sandbox, network client and hardened runtime stay.
+      - name: Generate Xcode project (no SharePlay)
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          sed -i '' -E \
+            -e '/^ *com\.apple\.developer\.group-session: true$/d' \
+            -e 's/^( *SWIFT_ACTIVE_COMPILATION_CONDITIONS: )"\$\(inherited\) SHAREPLAY"$/\1"$(inherited)"/' \
+            project.yml
+          if grep -nE 'group-session|SHAREPLAY' project.yml; then
+            echo "::error::project.yml still enables SharePlay for a target the direct build can't sign; update this step"
+            exit 1
+          fi
+          xcodegen generate
+          if grep -q group-session App/macOS/BowtieMac.entitlements; then
+            echo "::error::BowtieMac.entitlements still has group-session"; exit 1
+          fi
+
+      # Release config builds both arm64 and x86_64 (universal).
+      - name: Archive BowtieMac
+        working-directory: ios
+        env:
+          MARKETING: ${{ steps.version.outputs.marketing }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGN" = true ]; then
+            signing=(CODE_SIGN_IDENTITY="$SIGN_IDENTITY" DEVELOPMENT_TEAM="$TEAM_ID"
+                     OTHER_CODE_SIGN_FLAGS="--keychain $SIGNING_KEYCHAIN --timestamp")
+          else
+            signing=(CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
+          fi
+          xcodebuild -project Bowtie.xcodeproj -scheme BowtieMac \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/BowtieMac.xcarchive" \
+            MARKETING_VERSION="$MARKETING" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            "${signing[@]}" \
+            archive
+          lipo -archs "$RUNNER_TEMP/BowtieMac.xcarchive/Products/Applications/Bowtie.app/Contents/MacOS/Bowtie"
+
+      - name: Export with Developer ID
+        if: env.SIGN == 'true'
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>developer-id</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>$SIGN_IDENTITY</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/BowtieMac.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+          app="$RUNNER_TEMP/export/Bowtie.app"
+          test -d "$app"
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: Verify signature
+        if: env.SIGN == 'true'
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          info="$(codesign -dvv "$APP" 2>&1)"
+          echo "$info" | grep -E 'Authority|TeamIdentifier|Timestamp|flags'
+          echo "$info" | grep -q "Authority=$SIGN_IDENTITY: .*($TEAM_ID)" || { echo "::error::Not signed with $SIGN_IDENTITY for $TEAM_ID"; exit 1; }
+          echo "$info" | grep -q 'flags=.*runtime' || { echo "::error::Hardened runtime is off"; exit 1; }
+          ents="$(codesign -d --entitlements - --xml "$APP" 2>/dev/null)"
+          echo "$ents"
+          if echo "$ents" | grep -q 'get-task-allow'; then echo "::error::Debug entitlement get-task-allow is set"; exit 1; fi
+          echo "$ents" | grep -q 'com.apple.security.app-sandbox' || { echo "::error::App sandbox entitlement missing"; exit 1; }
+          lipo -archs "$APP/Contents/MacOS/Bowtie"
+
+      # notarytool exits 0 even when Apple rejects the upload, so read the
+      # status and print Apple's log on anything but Accepted.
+      - name: Notarize and staple the app
+        if: env.SIGN == 'true'
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          notarize() {
+            local file="$1" out id status
+            out="$(xcrun notarytool submit "$file" --key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" \
+              --issuer "$ISSUER_ID" --wait --timeout 45m --output-format json)"
+            echo "$out"
+            id="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$out")"
+            status="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$out")"
+            if [ "$status" != Accepted ]; then
+              xcrun notarytool log "$id" --key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER_ID" || true
+              echo "::error::Notarization of $(basename "$file") ended as $status"
+              exit 1
+            fi
+          }
+          declare -f notarize > "$RUNNER_TEMP/notarize.sh"
+
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/Bowtie-notarize.zip"
+          notarize "$RUNNER_TEMP/Bowtie-notarize.zip"
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+
+      - name: Build, sign, notarize and staple the DMG
+        if: env.SIGN == 'true'
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source "$RUNNER_TEMP/notarize.sh"
+          stage="$RUNNER_TEMP/dmg"
+          mkdir -p "$stage" dist
+          ditto "$APP" "$stage/Bowtie.app"
+          ln -s /Applications "$stage/Applications"
+          dmg="dist/bowtie-macos-$VERSION.dmg"
+          hdiutil create -volname "Bowtie" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          codesign --sign "$SIGN_IDENTITY" --keychain "$SIGNING_KEYCHAIN" --timestamp "$dmg"
+          notarize "$dmg"
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          # Version-less copy: releases/latest/download/bowtie-macos.dmg always works.
+          cp "$dmg" dist/bowtie-macos.dmg
+          shasum -a 256 dist/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        if: env.SIGN == 'true'
+        with:
+          name: bowtie-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Remove signing keychain and key
+        if: always()
+        run: |
+          if [ -n "${ORIGINAL_KEYCHAINS:-}" ]; then
+            # shellcheck disable=SC2086
+            security list-keychains -d user -s $ORIGINAL_KEYCHAINS || true
+          fi
+          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/devid.p12"

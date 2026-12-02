@@ -160,6 +160,7 @@ Each GitHub Release attaches pre-built `bowtie` binaries (web UI embedded, `CGO_
 | `bowtie-<version>.apk`, `bowtie-android.apk` | Android phone/tablet APK ([install guide](docs/install/android.md)) |
 | `bowtie-tv-<version>.apk`, `bowtie-tv.apk` | Fire TV / Android TV APK |
 | `bowtie-roku-<version>.zip` | Roku channel sideload zip |
+| `bowtie-macos-<version>.dmg`, `bowtie-macos.dmg` | Mac app (macOS 14+, notarized, Developer ID); the same app is also on the Mac App Store |
 | `bowtie-windows-<version>-x64.zip`, `-arm64.zip` | Windows app without installing (unzip and run `Bowtie.exe`); the installed app comes from the Microsoft Store ([install guide](windows/README.md#install)) |
 
 ```bash
