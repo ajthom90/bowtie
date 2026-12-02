@@ -180,19 +180,50 @@ resume and position saves), `RecordFlow`, and `MediaSelectionMemory`.
 
 ### Distributing the Mac app
 
-Nothing is published yet. Pick one:
+Two builds of the same app (`app.bowtie`) ship:
 
-- **Mac App Store / TestFlight (universal purchase):** the target uses the iOS
-  bundle id `app.bowtie`. In App Store Connect, open the existing Bowtie app →
-  **Add Platform → macOS**. In Xcode Cloud, add a workflow (or an action on the
-  existing one) that archives the **BowtieMac** scheme for macOS and
-  distributes to TestFlight / App Store; `ci_scripts/ci_post_clone.sh` already
-  generates the project. The Mac needs its own screenshots, and App Review
-  will check the sandbox entitlements.
-- **Direct download (Developer ID):** archive BowtieMac, export with
-  **Developer ID** signing (hardened runtime is already on), then
-  `xcrun notarytool submit Bowtie.zip --keychain-profile <profile> --wait`
-  and `xcrun stapler staple Bowtie.app` before zipping / DMG-ing it.
+- **Mac App Store (universal purchase):** Xcode Cloud's Release Workflow
+  archives BowtieMac on `v*` tags alongside iOS and tvOS. This build has
+  SharePlay.
+- **Direct download (Developer ID):** `.github/workflows/macos.yml`, called by
+  `release.yml` on `vX.Y.Z` tags, archives BowtieMac, signs it with the
+  Developer ID Application certificate, notarizes and staples the app and a
+  DMG, and attaches `bowtie-macos-X.Y.Z.dmg` plus a version-less
+  `bowtie-macos.dmg` to the GitHub Release. It keeps the sandbox and hardened
+  runtime but is built **without SharePlay**: the
+  `com.apple.developer.group-session` entitlement needs a provisioning
+  profile, which the direct build doesn't have. It has no auto-updater; people
+  download the new DMG from Releases.
+
+#### Direct download secrets (one-time)
+
+1. **Developer ID Application certificate** (only the Account Holder can make
+   one): Xcode → Settings → Accounts → the team → **Manage Certificates…** →
+   **+** → **Developer ID Application**. Then in Keychain Access → login →
+   My Certificates, right-click **Developer ID Application: … (LL334G7KP2)** →
+   **Export…** as `devid.p12` with a strong password. Make sure the item has
+   the private key under it.
+2. **App Store Connect API key** for `notarytool`: any team key with the
+   Developer role or higher (Users and Access → Integrations → App Store
+   Connect API). Keep its `AuthKey_<KEY_ID>.p8` and note the Issuer ID.
+3. Add the repository secrets (with the GitHub CLI, from the folder holding
+   the files):
+
+   ```bash
+   base64 -i devid.p12 | gh secret set MACOS_DEVELOPER_ID_P12_B64 -R ajthom90/bowtie
+   gh secret set MACOS_DEVELOPER_ID_P12_PASSWORD -R ajthom90/bowtie   # prompts
+   gh secret set APP_STORE_CONNECT_KEY_P8 -R ajthom90/bowtie < AuthKey_<KEY_ID>.p8
+   gh secret set APP_STORE_CONNECT_KEY_ID -R ajthom90/bowtie --body <KEY_ID>
+   gh secret set APP_STORE_CONNECT_ISSUER_ID -R ajthom90/bowtie --body <ISSUER_ID>
+   ```
+
+   Then delete `devid.p12` (the certificate stays in your keychain).
+4. Try it without a release: **Actions → macOS direct download → Run
+   workflow**; the DMG is the `bowtie-macos` artifact. Tagged releases fail the
+   `macos-build` job if any secret is missing.
+
+The Developer ID certificate lasts five years; when it is renewed, export the
+new one and replace the two `MACOS_DEVELOPER_ID_P12_*` secrets.
 
 ## ATS / local networking
 

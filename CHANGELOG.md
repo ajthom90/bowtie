@@ -7,6 +7,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Mac app as a direct download.** Each GitHub Release now has
+  `bowtie-macos-X.Y.Z.dmg`: the Mac app signed with Developer ID and
+  notarized by Apple, for people who'd rather not use the Mac App Store. It
+  matches the App Store version except SharePlay (Watch Together), which needs
+  the App Store build.
+
 ## [0.28.0] — 2026-12-01
 
 ### Added
